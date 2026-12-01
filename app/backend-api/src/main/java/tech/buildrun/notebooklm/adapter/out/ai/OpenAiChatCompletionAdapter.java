@@ -3,21 +3,23 @@ package tech.buildrun.notebooklm.adapter.out.ai;
 import tech.buildrun.notebooklm.adapter.out.ExternalCallLog;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
+import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
 import reactor.core.scheduler.Schedulers;
-import tech.buildrun.notebooklm.adapter.out.ai.history.ConversationHistoryMapper;
 import tech.buildrun.notebooklm.adapter.out.ai.tool.EventingToolCallback;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedChunk;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
-import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
+import tech.buildrun.notebooklm.core.domain.conversation.DocumentSource;
+import tech.buildrun.notebooklm.core.domain.conversation.WebSource;
 import tech.buildrun.notebooklm.core.domain.conversation.ToolEvent;
 import tech.buildrun.notebooklm.core.domain.exception.StreamAbortedException;
 import tech.buildrun.notebooklm.core.domain.source.Source;
@@ -26,11 +28,14 @@ import tech.buildrun.notebooklm.core.port.out.ai.ChatStreamListener;
 import tech.buildrun.notebooklm.core.port.out.persistence.SourceRepositoryPort;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -47,20 +52,22 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
             "Voce e um assistente que ajuda o usuario a entender os documentos do notebook.";
 
     private final ChatClient chatClient;
+    private final List<Advisor> memoryAdvisors;
     private final RetrievalAugmentationAdvisor retrievalAugmentationAdvisor;
     private final SourceRepositoryPort sourceRepository;
 
-    public OpenAiChatCompletionAdapter(ChatClient chatClient, RetrievalAugmentationAdvisor retrievalAugmentationAdvisor,
+    public OpenAiChatCompletionAdapter(ChatClient chatClient, @Qualifier("sessionMemoryAdvisors") List<Advisor> memoryAdvisors,
+                                       RetrievalAugmentationAdvisor retrievalAugmentationAdvisor,
                                        SourceRepositoryPort sourceRepository) {
         this.chatClient = chatClient;
+        this.memoryAdvisors = memoryAdvisors;
         this.retrievalAugmentationAdvisor = retrievalAugmentationAdvisor;
         this.sourceRepository = sourceRepository;
     }
 
     @Override
-    public void stream(List<ConversationMessage> history, String question, List<UUID> sourceIds,
+    public void stream(UUID conversationId, String question, List<UUID> sourceIds,
                        ChatStreamListener listener) {
-        List<Message> promptMessages = ConversationHistoryMapper.toPromptMessages(SYSTEM_PROMPT, history, question);
         String filterExpression = filterExpression(sourceIds);
 
         Stream stream = new Stream(listener);
@@ -68,10 +75,13 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
         stream.startRetrieval();
 
         stream.subscription.update(chatClient.prompt()
-                .messages(promptMessages)
-                .advisors(a -> a.advisors(retrievalAugmentationAdvisor)
+                .system(SYSTEM_PROMPT)
+                .user(question)
+                .advisors(a -> a.advisors(memoryAdvisors).advisors(retrievalAugmentationAdvisor)
+                        .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, conversationId.toString())
                         .param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, filterExpression))
-                .toolContext(Map.of(EventingToolCallback.LISTENER_KEY, (Consumer<ToolEvent>) stream::onToolEvent))
+                .toolContext(Map.of(EventingToolCallback.LISTENER_KEY, (Consumer<ToolEvent>) stream::onToolEvent,
+                        EventingToolCallback.CITATIONS_KEY, (Consumer<CitedSource>) stream.toolSources::add))
                 .stream()
                 .chatResponse()
                 .subscribeOn(Schedulers.boundedElastic())
@@ -85,6 +95,17 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
         int chunkCount = documents.size();
         return chunkCount + (chunkCount == 1 ? " trecho encontrado em " : " trechos encontrados em ")
                 + sourceCount + (sourceCount == 1 ? " fonte" : " fontes");
+    }
+
+    /** Documentos do retrieval primeiro, depois fontes web de tools; web repetida (mesma URL) aparece uma vez. */
+    static List<CitedSource> mergeSources(List<CitedSource> documents, List<CitedSource> fromTools) {
+        List<CitedSource> merged = new ArrayList<>(documents);
+        Set<String> webUrls = new HashSet<>();
+        for (CitedSource source : fromTools) {
+            if (source instanceof WebSource web && !webUrls.add(web.url())) continue;
+            merged.add(source);
+        }
+        return merged;
     }
 
     static String filterExpression(List<UUID> sourceIds) {
@@ -110,11 +131,11 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
                 .collect(Collectors.toMap(Source::id, Source::name));
         return chunksBySource.entrySet().stream()
                 .filter(entry -> names.containsKey(entry.getKey()))
-                .map(entry -> new CitedSource(entry.getKey(), names.get(entry.getKey()), entry.getValue()))
+                .<CitedSource>map(entry -> new DocumentSource(entry.getKey(), names.get(entry.getKey()), entry.getValue()))
                 .toList();
     }
 
-    static String snippet(String text) {
+    public static String snippet(String text) {
         if (text == null) return "";
         String normalized = text.strip().replaceAll("\\s+", " ");
         if (normalized.length() <= SNIPPET_MAX_CHARS) return normalized;
@@ -127,6 +148,7 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
         private final Disposable.Swap subscription = Disposables.swap();
         private final AtomicBoolean closed = new AtomicBoolean();
         private volatile List<Document> retrievedDocuments = List.of();
+        private final List<CitedSource> toolSources = new CopyOnWriteArrayList<>();
         private final Map<String, String> mdc = MDC.getCopyOfContextMap();
         private final String retrievalId = UUID.randomUUID().toString();
         private final AtomicBoolean retrievalEnded = new AtomicBoolean();
@@ -187,7 +209,7 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
                 try {
                     List<CitedSource> sources;
                     try {
-                        sources = buildCitedSources(retrievedDocuments);
+                        sources = mergeSources(buildCitedSources(retrievedDocuments), toolSources);
                     } catch (RuntimeException error) {
                         listener.onError(error);
                         return;

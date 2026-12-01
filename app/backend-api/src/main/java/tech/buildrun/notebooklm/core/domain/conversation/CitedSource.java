@@ -1,7 +1,5 @@
 package tech.buildrun.notebooklm.core.domain.conversation;
 
-import java.util.List;
-import java.util.UUID;
-
-public record CitedSource(UUID sourceId, String name, List<CitedChunk> chunks) {
+/** Fonte que embasou uma resposta: chunks de documento do notebook ou conteúdo web obtido por tool. */
+public sealed interface CitedSource permits DocumentSource, WebSource {
 }

@@ -15,6 +15,8 @@ import java.util.function.Consumer;
 public class EventingToolCallback implements ToolCallback {
 
     public static final String LISTENER_KEY = "toolEvents";
+    /** Consumer<CitedSource> da request: tools registram aqui o conteúdo que embasou a resposta. */
+    public static final String CITATIONS_KEY = "citations";
     private static final int MAX_PAYLOAD_CHARS = 2000;
 
     private final ToolCallback delegate;

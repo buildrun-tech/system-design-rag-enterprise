@@ -3,7 +3,3 @@ schema: spec-driven
 
 context: |
   NotebookLM System Design Rag Enterprise, use caveman, ponytail and RTK;
-
-rules:
-  tasks:
-    - Sempre crie uma tarefa para executar o java-quality-gate durante implementações Java;

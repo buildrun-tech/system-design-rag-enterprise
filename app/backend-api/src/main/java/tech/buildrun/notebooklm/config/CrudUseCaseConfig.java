@@ -12,7 +12,7 @@ import tech.buildrun.notebooklm.core.port.in.ListMessagesPort;
 import tech.buildrun.notebooklm.core.port.in.ListNotebooksPort;
 import tech.buildrun.notebooklm.core.port.in.PatchNotebookPort;
 import tech.buildrun.notebooklm.core.port.in.UpsertUserPort;
-import tech.buildrun.notebooklm.core.port.out.persistence.ConversationMessageRepositoryPort;
+import tech.buildrun.notebooklm.core.port.out.history.ConversationHistoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.ConversationRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.NotebookRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.SourceRepositoryPort;
@@ -65,19 +65,20 @@ public class CrudUseCaseConfig {
     @Bean
     ListConversationsPort listConversationsPort(NotebookRepositoryPort notebooks,
                                                 ConversationRepositoryPort conversations,
-                                                ConversationMessageRepositoryPort messages) {
-        return new ListConversationsUseCase(notebooks, conversations, messages);
+                                                ConversationHistoryPort history) {
+        return new ListConversationsUseCase(notebooks, conversations, history);
     }
 
     @Bean
-    DeleteConversationPort deleteConversationPort(ConversationRepositoryPort conversations) {
-        return new DeleteConversationUseCase(conversations);
+    DeleteConversationPort deleteConversationPort(ConversationRepositoryPort conversations,
+                                                ConversationHistoryPort history) {
+        return new DeleteConversationUseCase(conversations, history);
     }
 
     @Bean
     ListMessagesPort listMessagesPort(ConversationRepositoryPort conversations,
-                                      ConversationMessageRepositoryPort messages) {
-        return new ListMessagesUseCase(conversations, messages);
+                                      ConversationHistoryPort history) {
+        return new ListMessagesUseCase(conversations, history);
     }
 
     @Bean

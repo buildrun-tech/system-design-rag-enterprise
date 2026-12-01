@@ -1,7 +1,7 @@
 ---
 name: java-quality-gate
 description: 'Enforce a deterministic minimum 80% JUnit 5 line coverage (JaCoCo) and minimum 80% PITest mutation score gate on Java code. 
-Use this whenever you finish implementing or modifying Java code in app/backend-api, whenever an OpenSpec task list includes a "run java-quality-gate" step, or whenever the user asks to write unit tests, check coverage, run mutation testing, or verify test quality for this Java codebase. Do not rely on your own judgment about whether tests are "good enough" — always run the scripts and follow their PASS/FAIL/STUCK verdict.'
+Use ONLY when the user explicitly asks to run the quality gate (e.g. "/java-quality-gate", "roda o quality gate", "checa coverage/mutation", "roda PITest/JaCoCo"). Do NOT run it automatically after implementing or modifying Java code, and do not add it to OpenSpec task lists unless the user asks. When invoked, run the scripts and follow their PASS/FAIL/STUCK verdict.'
 ---
 
 # Java Quality Gate

@@ -8,6 +8,7 @@ import org.springframework.ai.rag.preretrieval.query.transformation.CompressionQ
 import org.springframework.ai.rag.preretrieval.query.transformation.RewriteQueryTransformer;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
+import tech.buildrun.notebooklm.core.port.out.WebContentPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -19,7 +20,7 @@ class ChatClientConfigTest {
         ChatModel chatModel = mock(ChatModel.class);
         ChatClient.Builder builder = ChatClient.builder(chatModel);
 
-        ChatClient chatClient = new ChatClientConfig().chatClient(builder);
+        ChatClient chatClient = new ChatClientConfig().chatClient(builder, mock(WebContentPort.class));
 
         assertThat(chatClient).isNotNull();
     }
@@ -48,7 +49,7 @@ class ChatClientConfigTest {
     void vectorStoreDocumentRetrieverBeanIsBuiltFromProvidedVectorStore() {
         VectorStore vectorStore = mock(VectorStore.class);
 
-        VectorStoreDocumentRetriever retriever = new ChatClientConfig().vectorStoreDocumentRetriever(vectorStore);
+        VectorStoreDocumentRetriever retriever = new ChatClientConfig().vectorStoreDocumentRetriever(vectorStore, 0.0);
 
         assertThat(retriever).isNotNull();
     }
@@ -62,11 +63,25 @@ class ChatClientConfigTest {
 
         CompressionQueryTransformer compressionQueryTransformer = config.compressionQueryTransformer(builder);
         RewriteQueryTransformer rewriteQueryTransformer = config.rewriteQueryTransformer(builder);
-        VectorStoreDocumentRetriever documentRetriever = config.vectorStoreDocumentRetriever(vectorStore);
+        VectorStoreDocumentRetriever documentRetriever = config.vectorStoreDocumentRetriever(vectorStore, 0.0);
 
         RetrievalAugmentationAdvisor advisor = config.retrievalAugmentationAdvisor(
                 compressionQueryTransformer, rewriteQueryTransformer, documentRetriever);
 
         assertThat(advisor).isNotNull();
+    }
+
+    @Test
+    void retrieverAppliesSimilarityThresholdToSearchRequest() {
+        VectorStore vectorStore = mock(VectorStore.class);
+        org.mockito.Mockito.when(vectorStore.similaritySearch(org.mockito.ArgumentMatchers.any(org.springframework.ai.vectorstore.SearchRequest.class)))
+                .thenReturn(java.util.List.of());
+
+        new ChatClientConfig().vectorStoreDocumentRetriever(vectorStore, 0.42)
+                .retrieve(new org.springframework.ai.rag.Query("pergunta"));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(org.springframework.ai.vectorstore.SearchRequest.class);
+        org.mockito.Mockito.verify(vectorStore).similaritySearch(captor.capture());
+        assertThat(captor.getValue().getSimilarityThreshold()).isEqualTo(0.42);
     }
 }

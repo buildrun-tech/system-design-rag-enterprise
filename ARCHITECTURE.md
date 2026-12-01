@@ -243,13 +243,15 @@ tech.buildrun.notebooklm
 │   ├── in/messaging/  SqsIngestionListener
 │   ├── in/scheduling/ OutboxScheduler (relay e retenção do outbox)
 │   └── out/           persistence (JpaEntity + mapper + RepositoryAdapter), storage (S3), queue (SQS),
-│                      vector (pgvector), ai (OpenAI, Tika, enrichment, tools), async
+│                      vector (pgvector), web (fetch de URLs), ai (OpenAI, Tika, enrichment, tools), async
 └── config/            wiring: beans dos use cases, Security, WebMvc, ChatClient
 ```
 
-Pontos de I/O: HTTP/SSE e SQS entram por `adapter/in`; Postgres, S3, SQS, pgvector, OpenAI e Tika saem por `adapter/out`, sempre atrás de um port de `core/port/out`.
+Pontos de I/O: HTTP/SSE e SQS entram por `adapter/in`; Postgres, S3, SQS, pgvector, OpenAI, Tika e web (`WebContentPort`) saem por `adapter/out`, sempre atrás de um port de `core/port/out`.
 
 Convenções: sem comentários inline (Javadoc só quando indispensável); novos casos de uso entram como `<Verbo><Objeto>UseCase` + `<Verbo><Objeto>Port` e são registrados por `@Bean` em `config/`.
+
+Tool `fetchUrl` (agente lê URLs): `WebFetchTool` delega a `WebContentPort`, implementado por `HttpWebContentAdapter`. Mitigação de SSRF por denylist em `UrlGuard` (só http/https; bloqueia localhost, `.internal`, `.local` e IPs loopback/privados/link-local/ULA após resolver DNS, inclusive a cada redirect, máx. 3). Limites: 1 MiB de corpo, 20 000 caracteres devolvidos, timeouts 3 s/10 s. Falhas voltam ao LLM como `ERRO: <mensagem>`, sem exceção. Risco residual: DNS rebinding (a conexão resolve o DNS de novo).
 
 ## 6. Observabilidade (logs JSON, dashboard e alarmes)
 

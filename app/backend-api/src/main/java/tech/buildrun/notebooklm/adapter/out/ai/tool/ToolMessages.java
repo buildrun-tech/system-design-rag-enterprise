@@ -11,7 +11,9 @@ final class ToolMessages {
     /** Tabela fixa por nome da tool; migrar para anotação customizada quando houver várias tools. */
     private static final Map<String, Texts> TEXTS = Map.of(
             "currentDateTime", new Texts("Consultando data e hora", "Data e hora consultadas",
-                    "Não foi possível consultar data e hora"));
+                    "Não foi possível consultar data e hora"),
+            "fetchUrl", new Texts("Lendo página da web", "Página lida",
+                    "Não foi possível ler a página"));
 
     private ToolMessages() {
     }

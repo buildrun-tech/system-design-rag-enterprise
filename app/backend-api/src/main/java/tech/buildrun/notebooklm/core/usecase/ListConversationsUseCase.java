@@ -3,7 +3,7 @@ package tech.buildrun.notebooklm.core.usecase;
 import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
 import tech.buildrun.notebooklm.core.domain.exception.NotebookNotFoundException;
 import tech.buildrun.notebooklm.core.port.in.ListConversationsPort;
-import tech.buildrun.notebooklm.core.port.out.persistence.ConversationMessageRepositoryPort;
+import tech.buildrun.notebooklm.core.port.out.history.ConversationHistoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.ConversationRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.NotebookRepositoryPort;
 
@@ -14,13 +14,13 @@ public class ListConversationsUseCase implements ListConversationsPort {
 
     private final NotebookRepositoryPort notebooks;
     private final ConversationRepositoryPort conversations;
-    private final ConversationMessageRepositoryPort messages;
+    private final ConversationHistoryPort history;
 
     public ListConversationsUseCase(NotebookRepositoryPort notebooks, ConversationRepositoryPort conversations,
-                                    ConversationMessageRepositoryPort messages) {
+                                    ConversationHistoryPort history) {
         this.notebooks = notebooks;
         this.conversations = conversations;
-        this.messages = messages;
+        this.history = history;
     }
 
     @Override
@@ -28,7 +28,7 @@ public class ListConversationsUseCase implements ListConversationsPort {
         notebooks.findByIdAndOwnerId(notebookId, ownerId).orElseThrow(NotebookNotFoundException::new);
         return conversations.findByNotebookIdAndOwnerIdOrderByCreatedAtDesc(notebookId, ownerId).stream()
                 .map(conversation -> new ConversationSummary(conversation,
-                        messages.findFirstByConversationIdOrderByCreatedAtAsc(conversation.id())
+                        history.findFirst(conversation.id())
                                 .map(ConversationMessage::preview)
                                 .orElse(null)))
                 .toList();

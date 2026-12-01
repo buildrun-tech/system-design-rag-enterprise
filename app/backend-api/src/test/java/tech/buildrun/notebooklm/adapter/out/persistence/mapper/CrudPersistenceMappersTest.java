@@ -2,14 +2,11 @@ package tech.buildrun.notebooklm.adapter.out.persistence.mapper;
 
 import org.junit.jupiter.api.Test;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.ConversationJpaEntity;
-import tech.buildrun.notebooklm.adapter.out.persistence.entity.ConversationMessageJpaEntity;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.NotebookJpaEntity;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.UserJpaEntity;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedChunk;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
 import tech.buildrun.notebooklm.core.domain.conversation.Conversation;
-import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
-import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
 import tech.buildrun.notebooklm.core.domain.notebook.Notebook;
 import tech.buildrun.notebooklm.core.domain.user.User;
 
@@ -58,19 +55,5 @@ class CrudPersistenceMappersTest {
         assertThat(back.activeSourceIds()).isEqualTo(active);
         assertThat(back.notebookId()).isEqualTo(conversation.notebookId());
         assertThat(back.createdAt()).isEqualTo(now);
-    }
-
-    @Test
-    void messageRoundTripKeepsSources() {
-        List<CitedSource> sources = List.of(
-                new CitedSource(UUID.randomUUID(), "a.pdf", List.of(new CitedChunk(1, "snippet"))));
-        ConversationMessage message = ConversationMessage.restore(UUID.randomUUID(), UUID.randomUUID(),
-                MessageRole.assistant, "answer", sources, now);
-
-        ConversationMessageJpaEntity entity = ConversationMessageMapper.toEntity(message);
-        ConversationMessage back = ConversationMessageMapper.toDomain(entity);
-
-        assertThat(entity.getConversationId()).isEqualTo(message.conversationId());
-        assertThat(back).usingRecursiveComparison().isEqualTo(message);
     }
 }

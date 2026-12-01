@@ -36,11 +36,21 @@ export interface CitedChunk {
   snippet: string
 }
 
-export interface CitedSource {
+export interface DocumentSource {
+  type?: 'document' // pode faltar em dados legados
   sourceId: string
   name: string
   chunks: CitedChunk[]
 }
+
+export interface WebSource {
+  type: 'web'
+  url: string
+  title: string
+  snippet: string
+}
+
+export type CitedSource = DocumentSource | WebSource
 
 export type ToolCallStatus = 'start' | 'end' | 'error'
 

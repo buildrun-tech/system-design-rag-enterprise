@@ -6,7 +6,6 @@ import tech.buildrun.notebooklm.core.domain.source.Source;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,14 +43,6 @@ public class Conversation {
             throw new InvalidSourceIdsException();
         }
         activate(requestedIds);
-    }
-
-    public ConversationMessage append(MessageRole role, String content) {
-        return ConversationMessage.create(id, role, content, List.of());
-    }
-
-    public ConversationMessage append(MessageRole role, String content, List<CitedSource> sources) {
-        return ConversationMessage.create(id, role, content, sources);
     }
 
     public boolean belongsTo(UUID notebookId) {
