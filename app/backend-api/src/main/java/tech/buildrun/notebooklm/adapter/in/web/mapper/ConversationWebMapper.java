@@ -1,5 +1,6 @@
 package tech.buildrun.notebooklm.adapter.in.web.mapper;
 
+import tech.buildrun.notebooklm.adapter.in.web.dto.CitedSourcePayload;
 import tech.buildrun.notebooklm.adapter.in.web.dto.ConversationDetailResponse;
 import tech.buildrun.notebooklm.adapter.in.web.dto.ConversationMessageResponse;
 import tech.buildrun.notebooklm.adapter.in.web.dto.ConversationResponse;
@@ -25,6 +26,6 @@ public final class ConversationWebMapper {
 
     public static ConversationMessageResponse toResponse(ConversationMessage message) {
         return new ConversationMessageResponse(message.id(), message.role(), message.content(),
-                message.sources(), message.createdAt());
+                CitedSourcePayload.from(message.sources()), message.createdAt());
     }
 }

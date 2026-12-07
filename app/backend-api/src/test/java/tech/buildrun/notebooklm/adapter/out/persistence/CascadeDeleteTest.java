@@ -9,17 +9,13 @@ import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import tech.buildrun.notebooklm.AbstractIntegrationTest;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.ConversationJpaEntity;
-import tech.buildrun.notebooklm.adapter.out.persistence.entity.ConversationMessageJpaEntity;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.NotebookJpaEntity;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.SourceJpaEntity;
 import tech.buildrun.notebooklm.adapter.out.persistence.entity.UserJpaEntity;
-import tech.buildrun.notebooklm.adapter.out.persistence.repository.ConversationMessageJpaRepository;
 import tech.buildrun.notebooklm.adapter.out.persistence.repository.UserJpaRepository;
-import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
 import tech.buildrun.notebooklm.core.domain.source.SourceStatus;
 import tech.buildrun.notebooklm.core.domain.source.SourceType;
 
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,13 +30,10 @@ class CascadeDeleteTest extends AbstractIntegrationTest {
     private UserJpaRepository userRepository;
 
     @Autowired
-    private ConversationMessageJpaRepository conversationMessageRepository;
-
-    @Autowired
     private EntityManager entityManager;
 
     @Test
-    void deletingUserCascadesDownToConversationMessages() {
+    void deletingUserCascadesDownToConversations() {
         var user = new UserJpaEntity(null, UUID.randomUUID().toString(), "user@test.com", "Test User", null);
         entityManager.persist(user);
 
@@ -54,13 +47,10 @@ class CascadeDeleteTest extends AbstractIntegrationTest {
         var conversation = new ConversationJpaEntity(null, notebook.getId(), Set.of(), null);
         entityManager.persist(conversation);
 
-        var message = new ConversationMessageJpaEntity(null, conversation.getId(), MessageRole.user, "hi", List.of(), null);
-        entityManager.persist(message);
-
         entityManager.flush();
 
         var userId = user.getId();
-        var messageId = message.getId();
+        var conversationId = conversation.getId();
 
         entityManager.clear();
 
@@ -68,7 +58,7 @@ class CascadeDeleteTest extends AbstractIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(conversationMessageRepository.findById(messageId)).isEmpty();
+        assertThat(entityManager.find(ConversationJpaEntity.class, conversationId)).isNull();
         assertThat(userRepository.findById(userId)).isEmpty();
     }
 }

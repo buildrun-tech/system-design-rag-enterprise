@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
 import tech.buildrun.notebooklm.core.domain.conversation.Conversation;
 import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
-import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
 import tech.buildrun.notebooklm.core.domain.conversation.ToolEvent;
 import tech.buildrun.notebooklm.core.domain.exception.ConversationNotFoundException;
 import tech.buildrun.notebooklm.core.domain.source.Source;
@@ -14,12 +13,10 @@ import tech.buildrun.notebooklm.core.port.in.MessageStreamListener;
 import tech.buildrun.notebooklm.core.port.in.SendMessagePort;
 import tech.buildrun.notebooklm.core.port.out.ai.ChatCompletionPort;
 import tech.buildrun.notebooklm.core.port.out.ai.ChatStreamListener;
-import tech.buildrun.notebooklm.core.port.out.persistence.ConversationMessageRepositoryPort;
+import tech.buildrun.notebooklm.core.port.out.history.ConversationHistoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.ConversationRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.SourceRepositoryPort;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,15 +25,15 @@ public class SendMessageUseCase implements SendMessagePort {
     private static final Logger log = LoggerFactory.getLogger(SendMessageUseCase.class);
 
     private final ConversationRepositoryPort conversations;
-    private final ConversationMessageRepositoryPort messages;
     private final SourceRepositoryPort sources;
+    private final ConversationHistoryPort history;
     private final ChatCompletionPort chat;
 
-    public SendMessageUseCase(ConversationRepositoryPort conversations, ConversationMessageRepositoryPort messages,
-                              SourceRepositoryPort sources, ChatCompletionPort chat) {
+    public SendMessageUseCase(ConversationRepositoryPort conversations, SourceRepositoryPort sources,
+                              ConversationHistoryPort history, ChatCompletionPort chat) {
         this.conversations = conversations;
-        this.messages = messages;
         this.sources = sources;
+        this.history = history;
         this.chat = chat;
     }
 
@@ -45,13 +42,10 @@ public class SendMessageUseCase implements SendMessagePort {
         Conversation conversation = conversations.findByIdAndOwnerId(conversationId, ownerId)
                 .orElseThrow(ConversationNotFoundException::new);
 
-        List<ConversationMessage> history = new ArrayList<>(messages.findTop10ByConversationIdOrderByCreatedAtDesc(conversationId));
-        Collections.reverse(history);
         List<UUID> sourceIds = activeSourceIds(conversation);
 
-        messages.save(conversation.append(MessageRole.user, content));
 
-        chat.stream(history, content, sourceIds, new AssistantReplyUseCase(conversation, listener));
+        chat.stream(conversationId, content, sourceIds, new AssistantReplyUseCase(conversation, listener));
     }
 
     private List<UUID> activeSourceIds(Conversation conversation) {
@@ -95,7 +89,7 @@ public class SendMessageUseCase implements SendMessagePort {
         public void onComplete(List<CitedSource> citedSources) {
             ConversationMessage saved;
             try {
-                saved = messages.save(conversation.append(MessageRole.assistant, response.toString(), citedSources));
+                saved = history.attachSourcesToLastReply(conversation.id(), citedSources);
             } catch (RuntimeException error) {
                 listener.onError(error);
                 return;

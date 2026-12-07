@@ -36,6 +36,10 @@ spring:
       pgvector:
         initialize-schema: false
         dimensions: 1536
+    session:
+      repository:
+        jdbc:
+          initialize-schema: never
 
   cloud:
     aws:
@@ -74,3 +78,7 @@ outbox:
   backoff-base: 2s
   backoff-cap: 5m
   retention: 7d
+
+rag:
+  # 0.0 = aceita tudo (comportamento anterior). Definir após tuning com perguntas reais (text-embedding-3-large, cosine).
+  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.8}

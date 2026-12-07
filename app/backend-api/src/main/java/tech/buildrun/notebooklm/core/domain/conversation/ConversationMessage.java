@@ -25,11 +25,6 @@ public class ConversationMessage {
         this.createdAt = createdAt;
     }
 
-    static ConversationMessage create(UUID conversationId, MessageRole role, String content,
-                                      List<CitedSource> sources) {
-        return new ConversationMessage(null, conversationId, role, content, sources, null);
-    }
-
     /** Reconstrução a partir da persistência; uso exclusivo dos adapters de saída. */
     public static ConversationMessage restore(UUID id, UUID conversationId, MessageRole role, String content,
                                               List<CitedSource> sources, Instant createdAt) {

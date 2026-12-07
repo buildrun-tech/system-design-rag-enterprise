@@ -647,6 +647,11 @@
   transition: border-color 120ms ease, background 120ms ease;
 }
 
+a.source-chip,
+.source-chip--web {
+  text-decoration: none;
+}
+
 .source-chip:hover,
 .source-chip--active {
   border-color: var(--accent-border);

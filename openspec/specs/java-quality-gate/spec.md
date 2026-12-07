@@ -55,13 +55,13 @@ O sistema SHALL permitir excluir um mutante do cálculo de mutation score apenas
 - **WHEN** um mutante ainda não foi reportado como cenário travado (ainda dentro do limite de tentativas)
 - **THEN** a skill não deve instruir ou aceitar a adição de exclusão para esse mutante — o agente deve continuar tentando matá-lo
 
-### Requirement: Task obrigatória no fluxo SDD para código Java
-O `openspec/config.yaml` SHALL referenciar a skill `java-quality-gate` como rule aplicável durante a geração do artefato `tasks.md`. Sempre que uma change do OpenSpec envolver modificações em código Java (`app/backend-api`), o `tasks.md` gerado SHALL incluir uma task explícita de executar a skill `java-quality-gate` antes de a change ser considerada apply-ready.
+### Requirement: Execução sob demanda
+A skill `java-quality-gate` SHALL ser executada somente quando o usuário pedir explicitamente. O `openspec/config.yaml` SHALL NOT exigir task de quality gate no `tasks.md`, e o agente SHALL NOT rodá-la automaticamente ao terminar mudanças em código Java.
 
 #### Scenario: Change envolvendo código Java
-- **WHEN** o proposal/design de uma change descrevem impacto em `app/backend-api`
-- **THEN** o `tasks.md` gerado inclui uma task explícita de rodar a skill `java-quality-gate`
+- **WHEN** uma change altera código em `app/backend-api` e o usuário não pediu o quality gate
+- **THEN** o `tasks.md` gerado não inclui task de `java-quality-gate` e a skill não é executada
 
-#### Scenario: Change sem impacto em código Java
-- **WHEN** uma change não descreve nenhum impacto em código Java
-- **THEN** o `tasks.md` gerado não é obrigado a incluir a task de `java-quality-gate`
+#### Scenario: Usuário pede o quality gate
+- **WHEN** o usuário pede explicitamente para rodar o quality gate
+- **THEN** o agente executa a skill `java-quality-gate` e segue o veredito PASS/FAIL/STUCK

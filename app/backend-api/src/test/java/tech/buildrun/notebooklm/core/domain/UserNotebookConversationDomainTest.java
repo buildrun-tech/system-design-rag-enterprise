@@ -2,6 +2,7 @@ package tech.buildrun.notebooklm.core.domain;
 
 import org.junit.jupiter.api.Test;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
+import tech.buildrun.notebooklm.core.domain.conversation.DocumentSource;
 import tech.buildrun.notebooklm.core.domain.conversation.Conversation;
 import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
 import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
@@ -146,11 +147,9 @@ class UserNotebookConversationDomainTest {
     }
 
     @Test
-    void conversationAppendBuildsMessageForConversation() {
+    void messageRestoreKeepsFields() {
         UUID id = UUID.randomUUID();
-        Conversation conversation = Conversation.restore(id, UUID.randomUUID(), Set.of(), Instant.now());
-
-        ConversationMessage message = conversation.append(MessageRole.assistant, "hello");
+        ConversationMessage message = msg(id, MessageRole.assistant, "hello", List.of());
 
         assertThat(message.conversationId()).isEqualTo(id);
         assertThat(message.role()).isEqualTo(MessageRole.assistant);
@@ -161,10 +160,9 @@ class UserNotebookConversationDomainTest {
 
     @Test
     void messageKeepsCitedSources() {
-        Conversation conversation = Conversation.create(UUID.randomUUID());
-        List<CitedSource> sources = List.of(new CitedSource(UUID.randomUUID(), "a.pdf", List.of()));
+        List<CitedSource> sources = List.of(new DocumentSource(UUID.randomUUID(), "a.pdf", List.of()));
 
-        ConversationMessage message = conversation.append(MessageRole.user, "hi", sources);
+        ConversationMessage message = msg(UUID.randomUUID(), MessageRole.user, "hi", sources);
 
         assertThat(message.sources()).isEqualTo(sources);
         assertThat(message.isFromUser()).isTrue();
@@ -172,10 +170,14 @@ class UserNotebookConversationDomainTest {
 
     @Test
     void messagePreviewTruncatesAtFiftyCharacters() {
-        Conversation conversation = Conversation.create(UUID.randomUUID());
         String exact = "a".repeat(50);
+        UUID id = UUID.randomUUID();
 
-        assertThat(conversation.append(MessageRole.user, exact).preview()).isEqualTo(exact);
-        assertThat(conversation.append(MessageRole.user, exact + "b").preview()).isEqualTo(exact + "...");
+        assertThat(msg(id, MessageRole.user, exact, List.of()).preview()).isEqualTo(exact);
+        assertThat(msg(id, MessageRole.user, exact + "b", List.of()).preview()).isEqualTo(exact + "...");
+    }
+
+    private static ConversationMessage msg(UUID conversationId, MessageRole role, String content, List<CitedSource> sources) {
+        return ConversationMessage.restore(UUID.randomUUID(), conversationId, role, content, sources, Instant.now());
     }
 }

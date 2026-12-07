@@ -1,5 +1,6 @@
 package tech.buildrun.notebooklm.adapter.in.web.sse;
 
+import tech.buildrun.notebooklm.adapter.in.web.dto.CitedSourcePayload;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tech.buildrun.notebooklm.adapter.in.web.dto.ToolEventPayload;
 import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
@@ -50,7 +51,7 @@ public class SseMessageStreamListener implements MessageStreamListener {
     public void onDone(ConversationMessage assistantMessage) {
         try {
             emitter.send(SseEmitter.event().data(
-                    Map.of("done", true, "messageId", assistantMessage.id(), "sources", assistantMessage.sources())));
+                    Map.of("done", true, "messageId", assistantMessage.id(), "sources", CitedSourcePayload.from(assistantMessage.sources()))));
             emitter.complete();
         } catch (IOException | IllegalStateException error) {
             emitter.completeWithError(error);

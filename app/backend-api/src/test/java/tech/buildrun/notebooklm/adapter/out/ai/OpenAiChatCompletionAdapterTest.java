@@ -27,8 +27,7 @@ import reactor.core.publisher.Sinks;
 import tech.buildrun.notebooklm.adapter.out.ai.tool.DateTimeTools;
 import tech.buildrun.notebooklm.adapter.out.ai.tool.EventingToolCallback;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
-import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
-import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
+import tech.buildrun.notebooklm.core.domain.conversation.DocumentSource;
 import tech.buildrun.notebooklm.core.domain.conversation.ToolEvent;
 import tech.buildrun.notebooklm.core.domain.exception.StreamAbortedException;
 import tech.buildrun.notebooklm.core.domain.source.Source;
@@ -95,7 +94,7 @@ class OpenAiChatCompletionAdapterTest {
     }
 
     private OpenAiChatCompletionAdapter adapter(ChatClient client) {
-        return new OpenAiChatCompletionAdapter(client, advisor, sources);
+        return new OpenAiChatCompletionAdapter(client, List.of(), advisor, sources);
     }
 
     private ChatModel model(Flux<ChatResponse> responses, AtomicReference<Prompt> captured) {
@@ -112,15 +111,11 @@ class OpenAiChatCompletionAdapterTest {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
     }
 
-    private static ConversationMessage message(MessageRole role, String content) {
-        return ConversationMessage.restore(UUID.randomUUID(), UUID.randomUUID(), role, content, List.of(), null);
-    }
-
     @Test
     void emitsRetrievalStepBeforeFirstToken() {
         ChatClient client = ChatClient.create(model(Flux.just(token("a"), token("b")), new AtomicReference<>()));
 
-        adapter(client).stream(List.of(), "q", List.of(), listener);
+        adapter(client).stream(UUID.randomUUID(), "q", List.of(), listener);
 
         await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
         assertThat(order).containsExactly("retrieval:start", "retrieval:end", "token", "token");
@@ -143,18 +138,18 @@ class OpenAiChatCompletionAdapterTest {
     }
 
     @Test
-    void streamsTokensWithHistoryPromptThenCompletes() {
+    void streamsTokensWithSystemAndUserPromptThenCompletes() {
         AtomicReference<Prompt> prompt = new AtomicReference<>();
         ChatClient client = ChatClient.create(model(Flux.just(token("De "), token("acordo")), prompt));
 
-        adapter(client).stream(List.of(message(MessageRole.user, "q1"), message(MessageRole.assistant, "a1")),
+        adapter(client).stream(UUID.randomUUID(),
                 "new question", List.of(), listener);
 
         await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
         List<Message> messages = prompt.get().getInstructions();
-        assertThat(messages).hasSize(4);
+        assertThat(messages).hasSize(2);
         assertThat(messages.get(0).getMessageType()).isEqualTo(MessageType.SYSTEM);
-        assertThat(messages.get(3).getText()).isEqualTo("new question");
+        assertThat(messages.get(1).getText()).isEqualTo("new question");
         assertThat(events).containsExactly("token:De ", "token:acordo", "complete");
         assertThat(completedSources.get()).isEmpty();
     }
@@ -163,7 +158,7 @@ class OpenAiChatCompletionAdapterTest {
     void reportsProviderFailureAsError() {
         ChatClient client = ChatClient.create(model(Flux.error(new RuntimeException("provider timeout")), new AtomicReference<>()));
 
-        adapter(client).stream(List.of(), "hi", List.of(), listener);
+        adapter(client).stream(UUID.randomUUID(), "hi", List.of(), listener);
 
         await().atMost(5, TimeUnit.SECONDS).until(() -> !events.isEmpty());
         assertThat(events).hasSize(1);
@@ -199,7 +194,7 @@ class OpenAiChatCompletionAdapterTest {
                 .defaultToolCallbacks(EventingToolCallback.wrap(ToolCallbacks.from(new DateTimeTools())))
                 .build();
 
-        adapter(client).stream(List.of(), "que horas sao?", List.of(), listener);
+        adapter(client).stream(UUID.randomUUID(), "que horas sao?", List.of(), listener);
 
         await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
         assertThat(events).containsExactly("tool:start", "tool:end", "token:ok", "complete");
@@ -224,7 +219,7 @@ class OpenAiChatCompletionAdapterTest {
             public void onError(Throwable error) { events.add("error"); }
         };
 
-        adapter(client).stream(List.of(), "hi", List.of(), cancelling);
+        adapter(client).stream(UUID.randomUUID(), "hi", List.of(), cancelling);
         if (!beforeSubscription) {
             assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
             cancelHandle.get().run();
@@ -244,7 +239,7 @@ class OpenAiChatCompletionAdapterTest {
         ChatClient client = ChatClient.create(model(
                 tokens.asFlux().doOnSubscribe(s -> subscribed.countDown()).doOnCancel(cancelled::countDown), new AtomicReference<>()));
 
-        adapter(client).stream(List.of(), "hi", List.of(), listener);
+        adapter(client).stream(UUID.randomUUID(), "hi", List.of(), listener);
         assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
         tokens.tryEmitNext(token("partial"));
 
@@ -274,11 +269,11 @@ class OpenAiChatCompletionAdapterTest {
         List<CitedSource> cited = adapter(mock(ChatClient.class)).buildCitedSources(List.of(chunkA0, chunkB3, chunkA1, gone, untagged));
 
         assertThat(cited).hasSize(2);
-        assertThat(cited.get(0).sourceId()).isEqualTo(sourceA);
-        assertThat(cited.get(0).name()).isEqualTo("doc-a.pdf");
-        assertThat(cited.get(0).chunks()).extracting("chunkIndex").containsExactly(0, 1);
-        assertThat(cited.get(0).chunks()).extracting("snippet").containsExactly("texto A0", "texto A1");
-        assertThat(cited.get(1).chunks()).extracting("chunkIndex").containsExactly(3);
+        assertThat(((DocumentSource) cited.get(0)).sourceId()).isEqualTo(sourceA);
+        assertThat(((DocumentSource) cited.get(0)).name()).isEqualTo("doc-a.pdf");
+        assertThat(((DocumentSource) cited.get(0)).chunks()).extracting("chunkIndex").containsExactly(0, 1);
+        assertThat(((DocumentSource) cited.get(0)).chunks()).extracting("snippet").containsExactly("texto A0", "texto A1");
+        assertThat(((DocumentSource) cited.get(1)).chunks()).extracting("chunkIndex").containsExactly(3);
     }
 
     @Test
@@ -304,5 +299,16 @@ class OpenAiChatCompletionAdapterTest {
 
     private Source sourceNamed(UUID id, String name) {
         return Source.restore(id, UUID.randomUUID(), name, SourceType.FILE, "key", null, SourceStatus.READY, null, null);
+    }
+
+    @Test
+    void mergeSourcesPutsDocumentsFirstAndDedupesWebByUrl() {
+        CitedSource doc = new DocumentSource(UUID.randomUUID(), "d.pdf", List.of());
+        CitedSource webA = new tech.buildrun.notebooklm.core.domain.conversation.WebSource("https://a.com", "a.com", "x");
+        CitedSource webB = new tech.buildrun.notebooklm.core.domain.conversation.WebSource("https://b.com", "b.com", "y");
+
+        assertThat(OpenAiChatCompletionAdapter.mergeSources(List.of(doc), List.of(webA, webB, webA)))
+                .containsExactly(doc, webA, webB);
+        assertThat(OpenAiChatCompletionAdapter.mergeSources(List.of(), List.of())).isEmpty();
     }
 }

@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import tech.buildrun.notebooklm.AbstractIntegrationTest;
 import tech.buildrun.notebooklm.core.domain.conversation.Conversation;
@@ -12,7 +13,7 @@ import tech.buildrun.notebooklm.core.domain.conversation.ConversationMessage;
 import tech.buildrun.notebooklm.core.domain.conversation.MessageRole;
 import tech.buildrun.notebooklm.core.domain.notebook.Notebook;
 import tech.buildrun.notebooklm.core.domain.user.User;
-import tech.buildrun.notebooklm.core.port.out.persistence.ConversationMessageRepositoryPort;
+import tech.buildrun.notebooklm.core.port.out.history.ConversationHistoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.ConversationRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.NotebookRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.UserRepositoryPort;
@@ -21,10 +22,12 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import tech.buildrun.notebooklm.core.domain.conversation.CitedChunk;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
+import tech.buildrun.notebooklm.core.domain.conversation.DocumentSource;
 
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -47,8 +50,8 @@ class ConversationMessageApiIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     private ConversationRepositoryPort conversationRepository;
 
-    @Autowired
-    private ConversationMessageRepositoryPort conversationMessageRepository;
+    @MockitoBean
+    private ConversationHistoryPort history;
 
     @Test
     void userCannotReadMessagesOfConversationOwnedByAnotherUserTwoHops() throws Exception {
@@ -58,7 +61,6 @@ class ConversationMessageApiIntegrationTest extends AbstractIntegrationTest {
         User owner = userRepository.save(User.create(ownerSub, ownerSub + "@test.com", "Owner"));
         Notebook notebook = notebookRepository.save(Notebook.create(owner.id(), "Notebook", null));
         Conversation conversation = conversationRepository.save(Conversation.create(notebook.id()));
-        conversationMessageRepository.save(conversation.append(MessageRole.user, "secret question"));
 
         mockMvc.perform(get("/api/v1/conversations/" + conversation.id() + "/messages")
                         .header("Authorization", "Bearer " + intruderSub))
@@ -73,8 +75,9 @@ class ConversationMessageApiIntegrationTest extends AbstractIntegrationTest {
         User owner = userRepository.save(User.create(ownerSub, ownerSub + "@test.com", "Owner"));
         Notebook notebook = notebookRepository.save(Notebook.create(owner.id(), "Notebook", null));
         Conversation conversation = conversationRepository.save(Conversation.create(notebook.id()));
-        conversationMessageRepository.save(conversation.append(MessageRole.user, "question"));
-        conversationMessageRepository.save(conversation.append(MessageRole.assistant, "answer"));
+        when(history.findAll(conversation.id())).thenReturn(List.of(
+                msg(conversation.id(), MessageRole.user, "question", List.of()),
+                msg(conversation.id(), MessageRole.assistant, "answer", List.of())));
 
         mockMvc.perform(get("/api/v1/conversations/" + conversation.id() + "/messages")
                         .header("Authorization", "Bearer " + ownerSub))
@@ -91,9 +94,10 @@ class ConversationMessageApiIntegrationTest extends AbstractIntegrationTest {
         User owner = userRepository.save(User.create(ownerSub, ownerSub + "@test.com", "Owner"));
         Notebook notebook = notebookRepository.save(Notebook.create(owner.id(), "Notebook", null));
         Conversation conversation = conversationRepository.save(Conversation.create(notebook.id()));
-        conversationMessageRepository.save(conversation.append(MessageRole.user, "question"));
-        conversationMessageRepository.save(conversation.append(MessageRole.assistant, "answer",
-                List.of(new CitedSource(sourceId, "contrato.pdf", List.of(new CitedChunk(2, "trecho do contrato"))))));
+        when(history.findAll(conversation.id())).thenReturn(List.of(
+                msg(conversation.id(), MessageRole.user, "question", List.of()),
+                msg(conversation.id(), MessageRole.assistant, "answer",
+                        List.of(new DocumentSource(sourceId, "contrato.pdf", List.of(new CitedChunk(2, "trecho do contrato")))))));
 
         mockMvc.perform(get("/api/v1/conversations/" + conversation.id() + "/messages")
                         .header("Authorization", "Bearer " + ownerSub))
@@ -136,5 +140,9 @@ class ConversationMessageApiIntegrationTest extends AbstractIntegrationTest {
                         .content("{\"content\":\"\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("VALIDATION_ERROR"));
+    }
+
+    private static ConversationMessage msg(UUID conversationId, MessageRole role, String content, List<CitedSource> sources) {
+        return ConversationMessage.restore(UUID.randomUUID(), conversationId, role, content, sources, java.time.Instant.now());
     }
 }
