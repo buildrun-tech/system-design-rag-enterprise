@@ -23,7 +23,7 @@ resource "aws_lb_target_group" "this" {
   health_check {
     path                = var.health_check_path
     matcher             = "200"
-    interval            = 30
+    interval            = 10
     timeout             = 5
     healthy_threshold   = 2
     unhealthy_threshold = 3
@@ -232,8 +232,9 @@ resource "aws_ecs_service" "this" {
   desired_count   = var.desired_count
   launch_type     = "FARGATE"
 
-  # Spring Boot leva ~60s pra subir; sem grace o ALB derruba a task antes do primeiro 200
-  health_check_grace_period_seconds = 120
+  # Boot com javaagent OTel em 0.5 vCPU leva ~107s; o grace tem que cobrir boot + 2 checks OK
+  # (healthy_threshold x interval), senao o ECS mata a task antes do target virar healthy
+  health_check_grace_period_seconds = 240
 
   network_configuration {
     subnets          = var.subnet_ids
