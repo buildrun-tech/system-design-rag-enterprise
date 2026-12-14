@@ -27,7 +27,7 @@ aws_local() {
   aws --endpoint-url "$ENDPOINT_URL" --region "$REGION" "$@"
 }
 
-echo "==> Subindo docker compose (postgres + floci)"
+echo "==> Subindo docker compose (postgres + floci + jaeger)"
 docker compose -f "$LOCAL_DIR/docker-compose.yml" up -d
 
 echo "==> Aguardando floci responder em $ENDPOINT_URL"
@@ -117,3 +117,6 @@ sed -i \
 
 echo "==> Pronto. Pool: $POOL_ID | Client: $CLIENT_ID | Bucket: $BUCKET_NAME | Fila: $QUEUE_URL | login: $ADMIN_USER / $ADMIN_PASSWORD"
 echo "==> .env atualizados: $BACKEND_ENV_FILE e $FRONTEND_ENV_FILE"
+echo "==> Backend com traces:"
+echo "    ./app/backend-api/run_local.sh"
+echo "==> Jaeger UI: http://localhost:16686"

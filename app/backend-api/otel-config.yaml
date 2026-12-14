@@ -1,0 +1,52 @@
+# OpenTelemetry Java agent (declarative config). Mesmo arquivo em local e na imagem:
+# o receptor é sempre localhost:4318 (Jaeger em local, collector sidecar no ECS).
+# Sem meter_provider/logger_provider: só traces.
+file_format: "1.2"
+
+resource:
+  attributes:
+    - name: service.name
+      value: ${SERVICE_NAME:-notebooklm-backend-api}
+    - name: deployment.environment.name
+      value: ${APP_ENV:-local}
+
+propagator:
+  composite:
+    - tracecontext:
+    - baggage:
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: http://localhost:4318/v1/traces
+  # 100% de amostragem, menos o ruído. Descartar a raiz descarta os filhos junto.
+  sampler:
+    parent_based:
+      # o envio ao SQS roda dentro do poll do outbox (descartado); sem isso o consumer herdaria o descarte
+      remote_parent_not_sampled:
+        always_on:
+      root:
+        rule_based_routing: # health check do ALB
+          span_kind: SERVER
+          rules:
+            - action: DROP
+              attribute: url.path
+              pattern: /actuator.*
+          fallback_sampler:
+            rule_based_routing: # poll e purge do outbox
+              span_kind: INTERNAL
+              rules:
+                - action: DROP
+                  attribute: code.namespace
+                  pattern: .*\.OutboxScheduler
+              fallback_sampler:
+                rule_based_routing: # JDBC sem pai (Flyway no boot)
+                  span_kind: CLIENT
+                  rules:
+                    - action: DROP
+                      attribute: db.system
+                      pattern: postgresql
+                  fallback_sampler:
+                    always_on:

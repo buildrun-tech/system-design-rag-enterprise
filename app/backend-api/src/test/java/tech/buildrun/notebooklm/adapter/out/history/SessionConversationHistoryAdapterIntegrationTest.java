@@ -87,4 +87,19 @@ class SessionConversationHistoryAdapterIntegrationTest extends AbstractIntegrati
         assertThat(adapter.findAll(legacyId).get(1).sources())
                 .containsExactly(new DocumentSource(legacyDoc, "old.pdf", List.of(new CitedChunk(0, "s"))));
     }
+
+    @Test
+    void hidesToolLoopMessagesFromHistory() {
+        var id = UUID.randomUUID();
+        sessionService.findOrCreate(CreateSessionRequest.builder().id(id.toString()).build());
+        sessionService.appendMessage(id.toString(), new UserMessage("q"));
+        sessionService.appendMessage(id.toString(), AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("1", "function", "search_kbs", "{}"))).build());
+        sessionService.appendMessage(id.toString(), org.springframework.ai.chat.messages.ToolResponseMessage.builder()
+                .responses(List.of(new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse(
+                        "1", "search_kbs", "<trecho>x</trecho>"))).build());
+        sessionService.appendMessage(id.toString(), new AssistantMessage("a"));
+
+        assertThat(adapter.findAll(id)).extracting("content").containsExactly("q", "a");
+    }
 }

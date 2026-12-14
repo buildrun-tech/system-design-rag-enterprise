@@ -151,6 +151,17 @@ data "aws_iam_policy_document" "task_policy" {
     ]
     resources = [module.ingest_queue.queue_arn]
   }
+
+  # sidecar ADOT (traces). A API do X-Ray nao aceita restricao por recurso
+  statement {
+    sid    = "XRayWrite"
+    effect = "Allow"
+    actions = [
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords",
+    ]
+    resources = ["*"]
+  }
 }
 
 module "ecs_service" {

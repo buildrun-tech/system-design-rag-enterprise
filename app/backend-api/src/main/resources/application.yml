@@ -80,5 +80,5 @@ outbox:
   retention: 7d
 
 rag:
-  # 0.0 = aceita tudo (comportamento anterior). Definir após tuning com perguntas reais (text-embedding-3-large, cosine).
-  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.8}
+  # similaridade cosseno mínima da tool search_kbs (text-embedding-3-large). 0.0 = aceita tudo.
+  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.4}

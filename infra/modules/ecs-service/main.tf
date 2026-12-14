@@ -194,6 +194,29 @@ resource "aws_ecs_task_definition" "this" {
           "awslogs-stream-prefix" = "app"
         }
       }
+    },
+    # Recebe OTLP do agent em localhost:4318 e envia ao X-Ray. Nao essencial: tracing nunca derruba a app
+    {
+      name              = "adot-collector"
+      image             = "public.ecr.aws/aws-observability/aws-otel-collector:v0.51.0"
+      essential         = false
+      memoryReservation = 128
+
+      environment = [
+        {
+          name  = "AOT_CONFIG_CONTENT"
+          value = templatefile("${path.module}/otel-collector.yaml.tftpl", { region = var.aws_region })
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.this.name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "otel"
+        }
+      }
     }
   ])
 

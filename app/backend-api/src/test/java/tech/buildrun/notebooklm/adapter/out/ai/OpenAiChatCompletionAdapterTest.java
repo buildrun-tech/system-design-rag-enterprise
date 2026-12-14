@@ -16,9 +16,6 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
-import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
-import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -50,15 +47,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OpenAiChatCompletionAdapterTest {
 
     private SourceRepositoryPort sources;
-    private RetrievalAugmentationAdvisor advisor;
+    private VectorStore vectorStore;
     private final List<String> events = new CopyOnWriteArrayList<>();
-    private final List<ToolEvent> retrievalEvents = new CopyOnWriteArrayList<>();
-    private final List<String> order = new CopyOnWriteArrayList<>();
     private final AtomicReference<Runnable> cancelHandle = new AtomicReference<>();
     private final AtomicReference<List<CitedSource>> completedSources = new AtomicReference<>();
     private boolean abortOnToken;
@@ -67,34 +63,21 @@ class OpenAiChatCompletionAdapterTest {
         public void onStart(Runnable cancel) { cancelHandle.set(cancel); }
         public void onToken(String token) {
             events.add("token:" + token);
-            order.add("token");
             if (abortOnToken) throw new StreamAbortedException(new RuntimeException("broken pipe"));
         }
-        public void onToolCall(ToolEvent event) {
-            if ("retrieval".equals(event.name())) {
-                retrievalEvents.add(event);
-                order.add("retrieval:" + event.status());
-            } else {
-                events.add("tool:" + event.status());
-            }
-        }
+        public void onToolCall(ToolEvent event) { events.add("tool:" + event.status()); }
         public void onComplete(List<CitedSource> s) { completedSources.set(s); events.add("complete"); }
         public void onError(Throwable error) { events.add("error:" + error.getMessage()); }
     };
 
     @BeforeEach
     void setUp() {
-        VectorStore vectorStore = mock(VectorStore.class);
-        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+        vectorStore = mock(VectorStore.class);
         sources = mock(SourceRepositoryPort.class);
-        advisor = RetrievalAugmentationAdvisor.builder()
-                .documentRetriever(VectorStoreDocumentRetriever.builder().vectorStore(vectorStore).build())
-                .queryAugmenter(ContextualQueryAugmenter.builder().allowEmptyContext(true).build())
-                .build();
     }
 
     private OpenAiChatCompletionAdapter adapter(ChatClient client) {
-        return new OpenAiChatCompletionAdapter(client, List.of(), advisor, sources);
+        return new OpenAiChatCompletionAdapter(client, List.of(), vectorStore, 0.7, sources);
     }
 
     private ChatModel model(Flux<ChatResponse> responses, AtomicReference<Prompt> captured) {
@@ -111,30 +94,95 @@ class OpenAiChatCompletionAdapterTest {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
     }
 
-    @Test
-    void emitsRetrievalStepBeforeFirstToken() {
-        ChatClient client = ChatClient.create(model(Flux.just(token("a"), token("b")), new AtomicReference<>()));
+    /** Modelo que executa as tools registradas cujo nome casa, com o input dado, antes de responder. */
+    private static ChatModel toolModel(String toolName, AtomicReference<Prompt> captured, String... inputs) {
+        return new ChatModel() {
+            @Override
+            public ChatResponse call(Prompt prompt) {
+                throw new UnsupportedOperationException();
+            }
 
-        adapter(client).stream(UUID.randomUUID(), "q", List.of(), listener);
+            @Override
+            public Flux<ChatResponse> stream(Prompt prompt) {
+                captured.set(prompt);
+                ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+                options.getToolCallbacks().stream()
+                        .filter(callback -> callback.getToolDefinition().name().equals(toolName))
+                        .forEach(callback -> {
+                            for (String input : inputs) callback.call(input, new ToolContext(options.getToolContext()));
+                        });
+                return Flux.just(token("ok"));
+            }
 
-        await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
-        assertThat(order).containsExactly("retrieval:start", "retrieval:end", "token", "token");
-        assertThat(retrievalEvents).extracting(ToolEvent::label).containsOnly("Buscando nas suas fontes");
-        assertThat(retrievalEvents.get(0).id()).isEqualTo(retrievalEvents.get(1).id());
-        assertThat(retrievalEvents.get(1).summary()).isEqualTo("Nenhum trecho relevante encontrado");
-        assertThat(retrievalEvents.get(1).durationMs()).isNotNegative();
+            @Override
+            public ChatOptions getOptions() {
+                return ToolCallingChatOptions.builder().build();
+            }
+
+            @Override
+            public ChatOptions getDefaultOptions() {
+                return ToolCallingChatOptions.builder().build();
+            }
+        };
+    }
+
+    private static List<String> toolNames(Prompt prompt) {
+        return ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                .map(callback -> callback.getToolDefinition().name()).toList();
+    }
+
+    private static ChatClient clientWithDateTool(ChatModel model) {
+        return ChatClient.builder(model)
+                .defaultToolCallbacks(EventingToolCallback.wrap(ToolCallbacks.from(new DateTimeTools())))
+                .build();
     }
 
     @Test
-    void retrievalSummaryCountsChunksAndDistinctSources() {
-        Document a1 = new Document("x", Map.of("source_id", "s1"));
-        Document a2 = new Document("y", Map.of("source_id", "s1"));
-        Document b1 = new Document("z", Map.of("source_id", "s2"));
+    void answerWithoutToolNeverTouchesVectorStore() {
+        UUID sourceId = UUID.randomUUID();
+        when(sources.findAllById(any())).thenReturn(List.of(sourceNamed(sourceId, "contrato {v2}\n.pdf")));
+        AtomicReference<Prompt> prompt = new AtomicReference<>();
+        ChatClient client = clientWithDateTool(toolModel("none", prompt));
 
-        assertThat(OpenAiChatCompletionAdapter.retrievalSummary(List.of(a1, a2, b1)))
-                .isEqualTo("3 trechos encontrados em 2 fontes");
-        assertThat(OpenAiChatCompletionAdapter.retrievalSummary(List.of(a1)))
-                .isEqualTo("1 trecho encontrado em 1 fonte");
+        adapter(client).stream(UUID.randomUUID(), "oi", List.of(sourceId), listener);
+
+        await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
+        verifyNoInteractions(vectorStore);
+        assertThat(events).containsExactly("token:ok", "complete");
+        assertThat(completedSources.get()).isEmpty();
+        assertThat(toolNames(prompt.get())).containsExactlyInAnyOrder("currentDateTime", "search_kbs");
+        assertThat(prompt.get().getInstructions().get(0).getText()).endsWith("Fontes ativas: contrato {v2} .pdf");
+
+        // outro uso do mesmo client (quiz) não enxerga a busca
+        client.prompt().user("quiz").stream().chatResponse().blockLast();
+        assertThat(toolNames(prompt.get())).containsExactly("currentDateTime");
+    }
+
+    @Test
+    void searchToolCitesEachChunkOnceAcrossSearches() {
+        UUID sourceId = UUID.randomUUID();
+        when(sources.findAllById(any())).thenReturn(List.of(sourceNamed(sourceId, "doc.pdf")));
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(chunk("trecho", sourceId, 0)));
+        ChatClient client = ChatClient.create(toolModel("search_kbs", new AtomicReference<>(),
+                "{\"query\":\"a\"}", "{\"query\":\"b\"}"));
+        // mesma instância de Document nas duas buscas = mesmo id
+
+        adapter(client).stream(UUID.randomUUID(), "q", List.of(sourceId), listener);
+
+        await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
+        assertThat(completedSources.get()).hasSize(1);
+        assertThat(((DocumentSource) completedSources.get().get(0)).chunks()).hasSize(1);
+    }
+
+    @Test
+    void withoutSourcesSearchToolIsNotOffered() {
+        AtomicReference<Prompt> prompt = new AtomicReference<>();
+
+        adapter(clientWithDateTool(toolModel("none", prompt))).stream(UUID.randomUUID(), "q", List.of(), listener);
+
+        await().atMost(5, TimeUnit.SECONDS).until(() -> events.contains("complete"));
+        assertThat(toolNames(prompt.get())).containsExactly("currentDateTime");
+        assertThat(prompt.get().getInstructions().get(0).getText()).contains("não tem fontes");
     }
 
     @Test
@@ -167,32 +215,7 @@ class OpenAiChatCompletionAdapterTest {
 
     @Test
     void emitsToolEventsBeforeTokens() {
-        ChatModel toolRunningModel = new ChatModel() {
-            @Override
-            public ChatResponse call(Prompt prompt) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public Flux<ChatResponse> stream(Prompt prompt) {
-                ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
-                options.getToolCallbacks().forEach(callback -> callback.call("{}", new ToolContext(options.getToolContext())));
-                return Flux.just(token("ok"));
-            }
-
-            @Override
-            public ChatOptions getOptions() {
-                return ToolCallingChatOptions.builder().build();
-            }
-
-            @Override
-            public ChatOptions getDefaultOptions() {
-                return ToolCallingChatOptions.builder().build();
-            }
-        };
-        ChatClient client = ChatClient.builder(toolRunningModel)
-                .defaultToolCallbacks(EventingToolCallback.wrap(ToolCallbacks.from(new DateTimeTools())))
-                .build();
+        ChatClient client = clientWithDateTool(toolModel("currentDateTime", new AtomicReference<>(), "{}"));
 
         adapter(client).stream(UUID.randomUUID(), "que horas sao?", List.of(), listener);
 
@@ -248,12 +271,10 @@ class OpenAiChatCompletionAdapterTest {
     }
 
     @Test
-    void filterExpressionUsesGivenIdsOrUnmatchableWhenEmpty() {
+    void filterExpressionUsesGivenIds() {
         UUID id = UUID.randomUUID();
 
-        assertThat(OpenAiChatCompletionAdapter.filterExpression(List.of(id))).isEqualTo("source_id in ['" + id + "']");
-        assertThat(OpenAiChatCompletionAdapter.filterExpression(List.of())).isEqualTo("source_id == 'none'");
-    }
+        assertThat(OpenAiChatCompletionAdapter.filterExpression(List.of(id))).isEqualTo("source_id in ['" + id + "']");    }
 
     @Test
     void buildCitedSourcesGroupsChunksBySourceInRelevanceOrderAndSkipsMissingOrUntagged() {
