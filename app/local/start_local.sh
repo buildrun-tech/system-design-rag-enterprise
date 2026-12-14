@@ -101,6 +101,7 @@ QUEUE_ATTRIBUTES=$(python3 -c 'import json,sys; print(json.dumps({"VisibilityTim
 aws_local sqs set-queue-attributes --queue-url "$QUEUE_URL" --attributes "$QUEUE_ATTRIBUTES"
 
 echo "==> Atualizando $BACKEND_ENV_FILE"
+grep -q '^SPRING_PROFILES_ACTIVE=' "$BACKEND_ENV_FILE" || echo 'SPRING_PROFILES_ACTIVE=local' >> "$BACKEND_ENV_FILE"
 sed -i \
   -e "s|^COGNITO_USER_POOL_ID=.*|COGNITO_USER_POOL_ID=$POOL_ID|" \
   -e "s|^COGNITO_CLIENT_ID=.*|COGNITO_CLIENT_ID=$CLIENT_ID|" \

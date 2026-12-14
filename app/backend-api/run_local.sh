@@ -4,7 +4,12 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
-docker compose -f ../local/docker-compose.yml up -d
+
+if [ -f .env ]; then
+  set -a # exporta tudo que o .env definir
+  source .env
+  set +a
+fi
 
 exec ./mvnw spring-boot:run \
   -Dspring-boot.run.agents="$PWD/opentelemetry-javaagent.jar" \
