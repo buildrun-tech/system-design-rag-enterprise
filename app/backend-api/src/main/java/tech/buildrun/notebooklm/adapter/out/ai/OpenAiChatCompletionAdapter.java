@@ -7,15 +7,17 @@ import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
-import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
 import reactor.core.scheduler.Schedulers;
 import tech.buildrun.notebooklm.adapter.out.ai.tool.EventingToolCallback;
+import tech.buildrun.notebooklm.adapter.out.ai.tool.SearchKbTool;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedChunk;
 import tech.buildrun.notebooklm.core.domain.conversation.CitedSource;
 import tech.buildrun.notebooklm.core.domain.conversation.DocumentSource;
@@ -28,11 +30,11 @@ import tech.buildrun.notebooklm.core.port.out.ai.ChatStreamListener;
 import tech.buildrun.notebooklm.core.port.out.persistence.SourceRepositoryPort;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -45,59 +47,70 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
 
     private static final String INTEGRATION = "openrouter";
     private static final int SNIPPET_MAX_CHARS = 300;
-    private static final String RETRIEVAL_NAME = "retrieval";
-    private static final String RETRIEVAL_LABEL = "Buscando nas suas fontes";
 
-    private static final String SYSTEM_PROMPT =
-            "Voce e um assistente que ajuda o usuario a entender os documentos do notebook.";
+    private static final String SYSTEM_PROMPT = """
+            Você é um assistente que ajuda o usuário a entender os documentos do notebook.
+            Para perguntas sobre o conteúdo das fontes, ou sobre assuntos que elas possam cobrir, use a tool \
+            search_kbs antes de responder; não responda de memória nesses casos.
+            Não busque em saudações, agradecimentos ou conversa que não dependa de documentos.
+            Se a busca não trouxer o necessário, diga que não encontrou nas fontes.
+            """;
+    private static final String NO_SOURCES_PROMPT = """
+            Você é um assistente que ajuda o usuário a entender os documentos do notebook.
+            O notebook não tem fontes prontas para consulta; se a pergunta depender de documentos, avise o usuário.
+            """;
 
     private final ChatClient chatClient;
     private final List<Advisor> memoryAdvisors;
-    private final RetrievalAugmentationAdvisor retrievalAugmentationAdvisor;
+    private final VectorStore vectorStore;
+    private final double similarityThreshold;
     private final SourceRepositoryPort sourceRepository;
 
     public OpenAiChatCompletionAdapter(ChatClient chatClient, @Qualifier("sessionMemoryAdvisors") List<Advisor> memoryAdvisors,
-                                       RetrievalAugmentationAdvisor retrievalAugmentationAdvisor,
+                                       VectorStore vectorStore,
+                                       @Value("${rag.similarity-threshold:0.7}") double similarityThreshold,
                                        SourceRepositoryPort sourceRepository) {
         this.chatClient = chatClient;
         this.memoryAdvisors = memoryAdvisors;
-        this.retrievalAugmentationAdvisor = retrievalAugmentationAdvisor;
+        this.vectorStore = vectorStore;
+        this.similarityThreshold = similarityThreshold;
         this.sourceRepository = sourceRepository;
     }
 
+    /** search_kbs entra por request, não no client default: o quiz usa o mesmo ChatClient e não pode buscar. */
     @Override
     public void stream(UUID conversationId, String question, List<UUID> sourceIds,
                        ChatStreamListener listener) {
-        String filterExpression = filterExpression(sourceIds);
-
         Stream stream = new Stream(listener);
         listener.onStart(stream::cancel);
-        stream.startRetrieval();
 
-        stream.subscription.update(chatClient.prompt()
-                .system(SYSTEM_PROMPT)
+        var request = chatClient.prompt()
+                .system(systemPrompt(sourceIds))
                 .user(question)
-                .advisors(a -> a.advisors(memoryAdvisors).advisors(retrievalAugmentationAdvisor)
-                        .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, conversationId.toString())
-                        .param(VectorStoreDocumentRetriever.FILTER_EXPRESSION, filterExpression))
+                .advisors(a -> a.advisors(memoryAdvisors)
+                        .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, conversationId.toString()))
                 .toolContext(Map.of(EventingToolCallback.LISTENER_KEY, (Consumer<ToolEvent>) stream::onToolEvent,
-                        EventingToolCallback.CITATIONS_KEY, (Consumer<CitedSource>) stream.toolSources::add))
-                .stream()
+                        EventingToolCallback.CITATIONS_KEY, (Consumer<CitedSource>) stream.toolSources::add));
+
+        if (!sourceIds.isEmpty()) {
+            request.toolCallbacks(EventingToolCallback.wrap(ToolCallbacks.from(new SearchKbTool(
+                    vectorStore, similarityThreshold, filterExpression(sourceIds), stream::addDocuments))));
+        }
+
+        stream.subscription.update(request.stream()
                 .chatResponse()
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(stream::onResponse, stream::onError, stream::onComplete));
     }
 
-    static String retrievalSummary(List<Document> documents) {
-        if (documents.isEmpty()) return "Nenhum trecho relevante encontrado";
-        long sourceCount = documents.stream().map(d -> d.getMetadata().get("source_id")).filter(Objects::nonNull)
-                .distinct().count();
-        int chunkCount = documents.size();
-        return chunkCount + (chunkCount == 1 ? " trecho encontrado em " : " trechos encontrados em ")
-                + sourceCount + (sourceCount == 1 ? " fonte" : " fontes");
+    private String systemPrompt(List<UUID> sourceIds) {
+        if (sourceIds.isEmpty()) return NO_SOURCES_PROMPT;
+        return SYSTEM_PROMPT + "Fontes ativas: " + sourceRepository.findAllById(sourceIds).stream()
+                .map(source -> source.name().replaceAll("\\s+", " "))
+                .collect(Collectors.joining("; "));
     }
 
-    /** Documentos do retrieval primeiro, depois fontes web de tools; web repetida (mesma URL) aparece uma vez. */
+    /** Documentos da busca primeiro, depois fontes web de tools; web repetida (mesma URL) aparece uma vez. */
     static List<CitedSource> mergeSources(List<CitedSource> documents, List<CitedSource> fromTools) {
         List<CitedSource> merged = new ArrayList<>(documents);
         Set<String> webUrls = new HashSet<>();
@@ -109,9 +122,6 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
     }
 
     static String filterExpression(List<UUID> sourceIds) {
-        if (sourceIds.isEmpty()) {
-            return "source_id == 'none'";
-        }
         String ids = sourceIds.stream().map(id -> "'" + id + "'").collect(Collectors.joining(","));
         return "source_id in [" + ids + "]";
     }
@@ -147,12 +157,10 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
         private final ChatStreamListener listener;
         private final Disposable.Swap subscription = Disposables.swap();
         private final AtomicBoolean closed = new AtomicBoolean();
-        private volatile List<Document> retrievedDocuments = List.of();
+        /** Por id: o mesmo trecho vindo de duas buscas é citado uma vez. */
+        private final Map<String, Document> retrievedDocuments = Collections.synchronizedMap(new LinkedHashMap<>());
         private final List<CitedSource> toolSources = new CopyOnWriteArrayList<>();
         private final Map<String, String> mdc = MDC.getCopyOfContextMap();
-        private final String retrievalId = UUID.randomUUID().toString();
-        private final AtomicBoolean retrievalEnded = new AtomicBoolean();
-        private long retrievalStartedAt;
         private final long startedAt = System.nanoTime();
 
         private Stream(ChatStreamListener listener) {
@@ -164,25 +172,11 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
             subscription.dispose();
         }
 
-        private void startRetrieval() {
-            retrievalStartedAt = System.nanoTime();
-            onToolEvent(new ToolEvent(retrievalId, RETRIEVAL_NAME, RETRIEVAL_LABEL, ToolEvent.Status.start,
-                    null, null, null, null));
-        }
-
-        /** O fim é o 1º chunk do modelo, então a duração inclui a latência do 1º token; medir só a busca exigiria envolver o DocumentRetriever. */
-        private void endRetrieval() {
-            if (!retrievalEnded.compareAndSet(false, true)) return;
-            onToolEvent(new ToolEvent(retrievalId, RETRIEVAL_NAME, RETRIEVAL_LABEL, ToolEvent.Status.end,
-                    null, null, (System.nanoTime() - retrievalStartedAt) / 1_000_000,
-                    retrievalSummary(retrievedDocuments)));
+        private void addDocuments(List<Document> documents) {
+            documents.forEach(document -> retrievedDocuments.putIfAbsent(document.getId(), document));
         }
 
         private void onResponse(ChatResponse response) {
-            if (response.getMetadata().get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT) instanceof List<?> docs) {
-                retrievedDocuments = docs.stream().filter(Document.class::isInstance).map(Document.class::cast).toList();
-            }
-            endRetrieval();
             Generation generation = response.getResult();
             String text = generation == null ? null : generation.getOutput().getText();
             if (text != null && !text.isEmpty()) onToken(text);
@@ -209,7 +203,7 @@ public class OpenAiChatCompletionAdapter implements ChatCompletionPort {
                 try {
                     List<CitedSource> sources;
                     try {
-                        sources = mergeSources(buildCitedSources(retrievedDocuments), toolSources);
+                        sources = mergeSources(buildCitedSources(List.copyOf(retrievedDocuments.values())), toolSources);
                     } catch (RuntimeException error) {
                         listener.onError(error);
                         return;

@@ -37,6 +37,41 @@ Módulo `modules/observability`: dashboard `<project>-<env>-service-health`, met
 - Os widgets de `route`, `External call` e SSE só têm dados depois do deploy do backend com os logs novos.
 - Request metrics do bucket de sources (`EntireBucket`) são cobradas por métrica.
 
+## Tracing (X-Ray): passo manual, uma vez por conta e região
+
+A task ECS tem um sidecar `adot-collector` que envia os traces ao endpoint OTLP do X-Ray, que exige o
+**Transaction Search**. A configuração vale para a conta e região inteiras (dev e prod juntos), por isso
+fica fora do Terraform. Gera custo de ingestão de spans no CloudWatch Logs.
+
+```bash
+REGION=us-east-2
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)   # confira antes de continuar
+
+aws logs put-resource-policy --region "$REGION" --policy-name TransactionSearchXRayAccess --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "TransactionSearchXRayAccess",
+    "Effect": "Allow",
+    "Principal": { "Service": "xray.amazonaws.com" },
+    "Action": "logs:PutLogEvents",
+    "Resource": [
+      "arn:aws:logs:'"$REGION"':'"$ACCOUNT"':log-group:aws/spans:*",
+      "arn:aws:logs:'"$REGION"':'"$ACCOUNT"':log-group:/aws/application-signals/data:*"
+    ],
+    "Condition": {
+      "ArnLike": { "aws:SourceArn": "arn:aws:xray:'"$REGION"':'"$ACCOUNT"':*" },
+      "StringEquals": { "aws:SourceAccount": "'"$ACCOUNT"'" }
+    }
+  }]
+}'
+aws xray update-trace-segment-destination --region "$REGION" --destination CloudWatchLogs
+aws xray update-indexing-rule --region "$REGION" --name Default \
+  --rule '{"Probabilistic": {"DesiredSamplingPercentage": 100}}'
+```
+
+Traces: console do CloudWatch, em X-Ray traces / Transaction Search. Erros do collector: log group da
+app, streams `otel/...`.
+
 ## Init e plan por ambiente
 
 ```bash

@@ -1,5 +1,6 @@
 package tech.buildrun.notebooklm.adapter.out.history;
 
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.EventType;
@@ -78,8 +79,13 @@ public class SessionConversationHistoryAdapter implements ConversationHistoryPor
         sessionService.delete(conversationId.toString());
     }
 
+    /** Pedido de tool sem texto é passo interno do loop, não mensagem do chat. */
     private static MessageRole roleOf(SessionEvent e) {
         if (!EventType.MESSAGE.equals(e.getType()) || !e.hasMessage()) {
+            return null;
+        }
+        if (e.getMessage() instanceof AssistantMessage reply && reply.hasToolCalls()
+                && (reply.getText() == null || reply.getText().isBlank())) {
             return null;
         }
         MessageType t = e.getMessageType();

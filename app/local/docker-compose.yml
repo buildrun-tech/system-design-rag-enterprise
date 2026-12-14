@@ -23,6 +23,12 @@ services:
     volumes:
       - floci_data:/var/lib/floci
 
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "16686:16686" # UI
+      - "4318:4318"   # OTLP/HTTP
+
 volumes:
   postgres_data:
   floci_data:

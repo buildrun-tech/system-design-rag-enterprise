@@ -130,19 +130,17 @@ Documentos relacionados: [DOMAIN.md](DOMAIN.md) · [API.md](API.md)
     ▼
 [Spring Boot]
     │── 1. Valida JWT e ownership da conversa
-    │── 2. Persiste mensagem em `conversation_messages` (role: user)
-    │── 3. Recupera activeSourceIds da conversa
-    │── 4. pgvector similarity search:
-    │        SELECT content FROM source_chunks
-    │        WHERE source_id = ANY(activeSourceIds)
-    │        ORDER BY embedding <=> query_embedding
-    │        LIMIT 5
-    │── 5. Monta prompt:
-    │        [System] Você é um assistente...
-    │        [Context] chunk1 | chunk2 | chunk3 ...
-    │        [History] últimas 10 mensagens da conversa
+    │── 2. Recupera activeSourceIds da conversa
+    │── 3. Monta prompt:
+    │        [System] Você é um assistente... + quando buscar + nomes das fontes ativas
+    │        [History] últimos 20 eventos da sessão (Spring AI Session)
     │        [User] "Qual o prazo de entrega?"
-    │── 6. Chama LLM provider com streaming habilitado
+    │── 4. Chama LLM provider com streaming e a tool `search_kbs(query)`
+    │        (sem sources READY a tool não é oferecida)
+    │── 5. Só se o modelo pedir `search_kbs`:
+    │        embedding da query + pgvector (cosseno, top 5, threshold 0.7)
+    │        filtrado por source_id IN activeSourceIds (definido pelo backend)
+    │        trechos voltam ao modelo como resultado da tool; ele então responde
     │
     ▼ [SSE stream — token a token]
     │
@@ -152,7 +150,7 @@ Documentos relacionados: [DOMAIN.md](DOMAIN.md) · [API.md](API.md)
     │  data: {"done": true, "messageId": "..."}
     │
     ▼ [após stream completo]
-    │── 7. Persiste resposta completa em `conversation_messages` (role: assistant)
+    │── 6. Sessão guarda pergunta, resposta e mensagens de tool; `sources` ficam ligadas à resposta
 ```
 
 ### 3.3 Geração de Quiz (assíncrona, com polling)
@@ -273,3 +271,17 @@ fields @timestamp, requestId, route, status, durationMs
 | filter message = "Request end" and status >= 500
 | stats pct(durationMs,95) by route, bin(5m)
 ```
+
+## 7. Tracing (OpenTelemetry)
+
+Só traces, 100% de amostragem, sem código de instrumentação: o OpenTelemetry Java agent (`Dockerfile`) lê `app/backend-api/otel-config.yaml` e exporta OTLP para `localhost:4318`.
+
+```
+local: app ──▶ Jaeger (docker compose, UI :16686)
+ECS:   app ──▶ sidecar adot-collector ──▶ X-Ray (OTLP) ──▶ CloudWatch
+```
+
+- Spans automáticos: HTTP, Spring Data, Hibernate, JDBC, S3, consumo SQS, chamadas HTTP (OpenRouter, web fetch). Sem modelo nem tokens do LLM.
+- Descartados: `/actuator/*`, poll/purge do outbox, JDBC sem pai (boot). Por isso o envio ao SQS não aparece e a ingestão é um trace próprio.
+- Logs JSON ganham `trace_id` e `span_id`, para cruzar com o trace.
+- O collector não é essencial: se cair, a app continua.

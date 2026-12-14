@@ -13,7 +13,9 @@ final class ToolMessages {
             "currentDateTime", new Texts("Consultando data e hora", "Data e hora consultadas",
                     "Não foi possível consultar data e hora"),
             "fetchUrl", new Texts("Lendo página da web", "Página lida",
-                    "Não foi possível ler a página"));
+                    "Não foi possível ler a página"),
+            "search_kbs", new Texts("Buscando nas suas fontes", "Busca concluída",
+                    "Não foi possível buscar nas suas fontes"));
 
     private ToolMessages() {
     }

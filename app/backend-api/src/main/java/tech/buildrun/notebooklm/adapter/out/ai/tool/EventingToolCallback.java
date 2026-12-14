@@ -8,8 +8,11 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class EventingToolCallback implements ToolCallback {
@@ -17,6 +20,7 @@ public class EventingToolCallback implements ToolCallback {
     public static final String LISTENER_KEY = "toolEvents";
     /** Consumer<CitedSource> da request: tools registram aqui o conteúdo que embasou a resposta. */
     public static final String CITATIONS_KEY = "citations";
+    private static final String SUMMARY_KEY = "toolSummary";
     private static final int MAX_PAYLOAD_CHARS = 2000;
 
     private final ToolCallback delegate;
@@ -27,6 +31,14 @@ public class EventingToolCallback implements ToolCallback {
 
     public static ToolCallback[] wrap(ToolCallback... callbacks) {
         return Arrays.stream(callbacks).map(EventingToolCallback::new).toArray(ToolCallback[]::new);
+    }
+
+    /** Chamado pela tool para trocar o summary fixo de sucesso por um calculado nesta execução. */
+    @SuppressWarnings("unchecked")
+    static void summarize(ToolContext toolContext, String summary) {
+        if (toolContext != null && toolContext.getContext().get(SUMMARY_KEY) instanceof Consumer<?> consumer) {
+            ((Consumer<String>) consumer).accept(summary);
+        }
     }
 
     @Override
@@ -56,10 +68,13 @@ public class EventingToolCallback implements ToolCallback {
         String label = texts.map(ToolMessages.Texts::label).orElseGet(() -> label(definition.description(), name));
         long startedAt = System.nanoTime();
         listener.accept(new ToolEvent(id, name, label, ToolEvent.Status.start, toolInput, null, null, null));
+        AtomicReference<String> summary = new AtomicReference<>();
+        Map<String, Object> context = new HashMap<>(toolContext.getContext());
+        context.put(SUMMARY_KEY, (Consumer<String>) summary::set);
         try {
-            String result = delegate.call(toolInput, toolContext);
+            String result = delegate.call(toolInput, new ToolContext(context));
             listener.accept(new ToolEvent(id, name, label, ToolEvent.Status.end, null, truncate(result), elapsedMs(startedAt),
-                    texts.map(ToolMessages.Texts::ok).orElse(null)));
+                    Optional.ofNullable(summary.get()).or(() -> texts.map(ToolMessages.Texts::ok)).orElse(null)));
             return result;
         } catch (RuntimeException error) {
             listener.accept(new ToolEvent(id, name, label, ToolEvent.Status.error, null, truncate(error.getMessage()), elapsedMs(startedAt),

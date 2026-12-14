@@ -75,6 +75,9 @@ Pré-requisitos: `docker` e `aws cli` instalados.
 # roda a aplicação
 cd app/backend-api
 ./mvnw spring-boot:run
+
+# ou com traces (UI do Jaeger em http://localhost:16686)
+./run_local.sh
 ```
 
 Login local: `admin` / senha `123`.
