@@ -47,10 +47,10 @@ Documento ou URL adicionada a um notebook como base de conhecimento para o RAG.
 - `notebook_id` — FK para `notebooks`
 - `name` — nome exibido ao usuário
 - `type` — `FILE` ou `URL`
-- `s3_key` — caminho no S3 (preenchido apenas para `type = FILE`); formato: `{userId}/{notebookId}/{sourceId}/{filename}`
+- `s3_key` — caminho no S3. `FILE`: `{userId}/{notebookId}/{sourceId}/{filename}`. `URL`: HTML bruto em `url-sources/{notebookId}/{sourceId}/page.html`, preenchido após o download
 - `url` — URL original (preenchida apenas para `type = URL`)
 - `status` — ciclo de vida: `PENDING → PROCESSING → READY | FAILED`
-- `error_message` — preenchido apenas quando `status = FAILED`
+- `error_code` / `error_message` — preenchidos apenas quando `status = FAILED`; valores fixos de um catálogo (`SourceErrorCode`)
 
 **Formatos suportados (FILE):** PDF, DOCX, Markdown (`.md`)
 
@@ -220,10 +220,11 @@ CREATE TABLE sources (
     notebook_id   UUID         NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
     name          VARCHAR(512) NOT NULL,
     type          VARCHAR(10)  NOT NULL CHECK (type IN ('FILE', 'URL')),
-    s3_key        TEXT,                          -- preenchido para type = FILE
+    s3_key        TEXT,                          -- URL: preenchido após o download
     url           TEXT,                          -- preenchido para type = URL
     status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
                                CHECK (status IN ('PENDING', 'PROCESSING', 'READY', 'FAILED')),
+    error_code    VARCHAR(40),
     error_message TEXT,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
 );

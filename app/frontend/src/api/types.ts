@@ -19,16 +19,19 @@ export interface Source {
   name: string
   type: SourceType
   status: SourceStatus
+  errorCode: string | null
   errorMessage: string | null
   createdAt: string
 }
+
+export const isPreparing = (source: Source) => source.status === 'PENDING' || source.status === 'PROCESSING'
 
 export interface Conversation {
   id: string
   notebookId: string
   activeSourceIds?: string[]
   createdAt: string
-  preview?: string
+  preview?: string | null
 }
 
 export interface CitedChunk {

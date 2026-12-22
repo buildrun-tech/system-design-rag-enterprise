@@ -12,24 +12,24 @@ function trackErrors(page: Page) {
 test('login -> notebooks -> workspace sem erro no console', async ({ page }) => {
   const errors = trackErrors(page)
 
+  // /config.js só existe no deploy; no ambiente local o 404 é esperado
+  await page.route('**/config.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
   await page.goto('/')
   await page.waitForSelector('h1')
 
   const email = `console-check-${Date.now()}@example.com`
-  await page.getByPlaceholder('email').fill(email)
-  await page.getByPlaceholder('senha').fill('Teste@1234')
-  await page.getByRole('button', { name: 'Cadastrar' }).click()
+  await page.getByLabel('E-mail').fill(email)
+  await page.getByLabel('Senha').fill('Teste@1234')
+  await page.getByRole('button', { name: 'Criar conta' }).click()
 
   await page.waitForURL('**/notebooks', { timeout: 10000 })
   await page.waitForTimeout(1000)
   console.log('ERRORS AFTER /notebooks:', JSON.stringify(errors, null, 2))
   expect(errors, `erros em /notebooks: ${JSON.stringify(errors)}`).toEqual([])
 
-  await page.getByPlaceholder('Nome do notebook').fill('e2e workspace notebook')
-  await page.getByRole('button', { name: 'criar' }).click()
-  await page.waitForTimeout(1000)
-
-  await page.getByRole('button', { name: 'abrir' }).first().click()
+  await page.getByRole('button', { name: 'Criar notebook' }).click()
+  await page.getByLabel('Nome do notebook').fill('e2e workspace notebook')
+  await page.getByRole('button', { name: 'Criar', exact: true }).click()
   await page.waitForURL('**/notebooks/*', { timeout: 10000 })
   await page.waitForTimeout(1500)
 

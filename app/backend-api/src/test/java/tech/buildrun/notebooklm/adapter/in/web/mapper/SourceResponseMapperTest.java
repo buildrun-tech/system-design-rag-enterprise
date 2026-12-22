@@ -18,7 +18,7 @@ class SourceResponseMapperTest {
     void mapsSourceToResponse() {
         Instant now = Instant.now();
         Source source = Source.restore(UUID.randomUUID(), UUID.randomUUID(), "d.pdf", SourceType.FILE, "k", null,
-                SourceStatus.FAILED, "err", now);
+                SourceStatus.FAILED, null, "err", now);
 
         var response = SourceResponseMapper.toResponse(source);
 

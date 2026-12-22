@@ -92,7 +92,7 @@ Documentos relacionados: [DOMAIN.md](DOMAIN.md) · [API.md](API.md)
 [Spring Boot — request síncrono]
     │── 1. Valida JWT e ownership do notebook
     │── 2. Cria registro em `sources` com status = PENDING
-    │── 3. Upload do arquivo para S3
+    │── 3. Upload do arquivo para S3 (só FILE; URL não acessa o site aqui)
     │        chave: {userId}/{notebookId}/{sourceId}/{filename}
     │── 4. Grava evento INGESTION_REQUESTED em `tb_outbox` (PENDING) na MESMA transação do passo 2
     │── 5. Retorna 202 Accepted + { "sourceId": "...", "status": "PENDING" }
@@ -105,14 +105,15 @@ Documentos relacionados: [DOMAIN.md](DOMAIN.md) · [API.md](API.md)
     ▼ [assíncrono — SQS Consumer no mesmo app]
     │
     │── 6.  Atualiza source.status = PROCESSING
-    │── 7.  Baixa arquivo do S3 (ou faz HTTP GET da URL)
-    │── 8.  Extrai texto via Apache Tika (PDF/DOCX/MD) ou fetch (URL)
+    │── 7.  URL sem snapshot: GET https (`WebPagePort`) e grava o HTML bruto no S3
+    │── 8.  Baixa do S3 e extrai texto via Apache Tika
     │── 9.  Chunking: blocos de ~512 tokens com overlap de ~50 tokens
     │── 9b. Enriquece cada chunk via LLM: `excerpt_keywords` (KeywordMetadataEnricher)
     │       e `section_summary` (SummaryMetadataEnricher); falha aqui => FAILED
     │── 10. Gera embeddings via Spring AI EmbeddingModel (batch)
     │── 11. Persiste chunks + vetores em `source_chunks` (pgvector)
-    │── 12. Atualiza source.status = READY (ou FAILED em caso de erro)
+    │── 12. Atualiza source.status = READY
+    │       erro permanente => FAILED e ack; temporário => reentrega, FAILED só no último recebimento
     │
     ▼
 [Browser faz polling: GET /api/v1/notebooks/{id}/sources/{sourceId}]
@@ -250,6 +251,8 @@ Pontos de I/O: HTTP/SSE e SQS entram por `adapter/in`; Postgres, S3, SQS, pgvect
 Convenções: sem comentários inline (Javadoc só quando indispensável); novos casos de uso entram como `<Verbo><Objeto>UseCase` + `<Verbo><Objeto>Port` e são registrados por `@Bean` em `config/`.
 
 Tool `fetchUrl` (agente lê URLs): `WebFetchTool` delega a `WebContentPort`, implementado por `HttpWebContentAdapter`. Mitigação de SSRF por denylist em `UrlGuard` (só http/https; bloqueia localhost, `.internal`, `.local` e IPs loopback/privados/link-local/ULA após resolver DNS, inclusive a cada redirect, máx. 3). Limites: 1 MiB de corpo, 20 000 caracteres devolvidos, timeouts 3 s/10 s. Falhas voltam ao LLM como `ERRO: <mensagem>`, sem exceção. Risco residual: DNS rebinding (a conexão resolve o DNS de novo).
+
+Sources URL usam o mesmo adapter via `WebPagePort`: só `https`, 5 MiB, bytes brutos. Falhas viram `SourceErrorCode` (mensagem fixa, sem detalhe interno); o risco de DNS rebinding vale aqui com URL informada direto pelo usuário.
 
 ## 6. Observabilidade (logs JSON, dashboard e alarmes)
 

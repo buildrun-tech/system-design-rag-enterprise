@@ -53,13 +53,13 @@ class CrudWebMappersTest {
     @Test
     void notebookDetailIncludesSources() {
         Source source = Source.restore(UUID.randomUUID(), notebook.id(), "doc.pdf", SourceType.FILE, "k", null,
-                SourceStatus.READY, null, now);
+                SourceStatus.READY, null, null, now);
 
         NotebookDetailResponse response = NotebookWebMapper.toDetailResponse(
                 new NotebookDetail(notebook, List.of(source)));
 
         assertThat(response.sources()).containsExactly(new NotebookDetailResponse.SourceItem(
-                source.id(), "doc.pdf", SourceType.FILE, SourceStatus.READY, null, now));
+                source.id(), "doc.pdf", SourceType.FILE, SourceStatus.READY, null, null, now));
     }
 
     @Test

@@ -2,6 +2,20 @@ import { useCallback, useState } from 'react'
 import * as directAuth from './directAuth'
 import type { DirectAuthSession } from './directAuth'
 
+const INVALID_CREDENTIALS = 'E-mail ou senha incorretos.'
+
+// conta inexistente e senha errada dão a mesma mensagem, para não revelar quem tem conta
+const COGNITO_ERRORS: Record<string, string> = {
+  NotAuthorizedException: INVALID_CREDENTIALS,
+  UserNotFoundException: INVALID_CREDENTIALS,
+  UsernameExistsException: 'Já existe uma conta com este e-mail.',
+  InvalidPasswordException: 'Essa senha não atende aos requisitos. Tente uma mais forte.',
+}
+
+function friendlyAuthError(err: unknown, fallback: string): string {
+  return (err instanceof Error && COGNITO_ERRORS[err.name]) || fallback
+}
+
 export function useDirectAuth() {
   const [session, setSession] = useState<DirectAuthSession | null>(() => directAuth.getStoredSession())
   const [error, setError] = useState<string | null>(null)
@@ -14,7 +28,7 @@ export function useDirectAuth() {
       const newSession = await directAuth.signIn(email, password)
       setSession(newSession)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha no login')
+      setError(friendlyAuthError(err, 'Não foi possível entrar. Tente de novo.'))
       throw err
     } finally {
       setIsLoading(false)
@@ -29,7 +43,7 @@ export function useDirectAuth() {
       const newSession = await directAuth.signIn(email, password)
       setSession(newSession)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha no cadastro')
+      setError(friendlyAuthError(err, 'Não foi possível criar a conta. Tente de novo.'))
       throw err
     } finally {
       setIsLoading(false)

@@ -211,6 +211,8 @@ O processamento acontece de forma assíncrona — retorna `202 Accepted` imediat
 }
 ```
 
+Na opção B, `url` precisa ser `https` (máx. 2048 caracteres) e `name` é opcional (padrão: host + path, substituído pelo `<title>` da página após o download). A página é baixada de forma assíncrona; só `text/html`, `application/xhtml+xml`, `text/plain` e `text/markdown`, até 5 MiB.
+
 **Response `202 Accepted`:**
 ```json
 {
@@ -218,11 +220,13 @@ O processamento acontece de forma assíncrona — retorna `202 Accepted` imediat
   "name": "contrato.pdf",
   "type": "FILE",
   "status": "PENDING",
+  "errorCode": null,
+  "errorMessage": null,
   "createdAt": "2024-01-15T11:00:00Z"
 }
 ```
 
-**Erros:** `400` parâmetros inválidos · `404` notebook não existe · `415` formato não suportado
+**Erros:** `400` parâmetros inválidos (`INVALID_URL` para link inválido) · `404` notebook não existe · `415` formato não suportado
 
 ---
 
@@ -236,10 +240,13 @@ Retorna detalhes e status de processamento de uma source. Use para polling após
   "name": "contrato.pdf",
   "type": "FILE",
   "status": "FAILED",
-  "errorMessage": "Arquivo corrompido: não foi possível extrair texto",
+  "errorCode": "NO_READABLE_CONTENT",
+  "errorMessage": "Não encontramos texto legível neste conteúdo.",
   "createdAt": "2024-01-15T11:00:00Z"
 }
 ```
+
+`errorCode` (nulo quando não há falha): `INVALID_URL`, `BLOCKED_URL`, `PAGE_NOT_FOUND`, `ACCESS_DENIED`, `PAGE_UNAVAILABLE`, `UNSUPPORTED_CONTENT`, `CONTENT_TOO_LARGE`, `NO_READABLE_CONTENT`, `TEMPORARY_ERROR`, `INTERNAL_ERROR`. Falhas temporárias mantêm `PROCESSING` enquanto houver reentrega.
 
 **Erros:** `404` source não existe ou pertence a outro notebook/usuário
 

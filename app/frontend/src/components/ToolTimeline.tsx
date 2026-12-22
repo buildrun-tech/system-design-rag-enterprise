@@ -41,6 +41,8 @@ function StepIcon({ status }: { status: ToolCall['status'] }) {
   return <span className={`tool-step__icon tool-step__icon--${status}`}>{status === 'error' ? '✕' : '✓'}</span>
 }
 
+const labelOf = (toolCall: ToolCall, dev: boolean) => toolCall.label ?? (dev ? toolCall.name : 'Trabalhando nisso')
+
 // Estilo ChatGPT/Claude: cabeçalho de uma linha ("Pesquisando..." com shimmer enquanto roda,
 // "N etapas concluídas" depois), aberto durante o stream e recolhido quando termina.
 export default function ToolTimeline({ toolCalls, streaming = false, dev = false }: ToolTimelineProps) {
@@ -51,8 +53,8 @@ export default function ToolTimeline({ toolCalls, streaming = false, dev = false
 
   const totalMs = toolCalls.reduce((sum, item) => sum + (item.durationMs ?? 0), 0)
   const title = running
-    ? `${running.label ?? running.name}…`
-    : `${toolCalls.length} ${toolCalls.length === 1 ? 'etapa concluída' : 'etapas concluídas'}${totalMs ? ` · ${formatDuration(totalMs)}` : ''}`
+    ? `${labelOf(running, dev)}…`
+    : `${toolCalls.length} ${toolCalls.length === 1 ? 'etapa concluída' : 'etapas concluídas'}${dev && totalMs ? ` · ${formatDuration(totalMs)}` : ''}`
 
   return (
     <div className="tool-trace">
@@ -68,12 +70,11 @@ export default function ToolTimeline({ toolCalls, streaming = false, dev = false
               <div className="tool-step__body">
                 <div className="tool-step__row">
                   <span className="tool-step__label">
-                    {toolCall.status === 'start' ? `${toolCall.label ?? toolCall.name}…` : (toolCall.summary ?? toolCall.label ?? toolCall.name)}
+                    {toolCall.status === 'start' ? `${labelOf(toolCall, dev)}…` : (toolCall.summary ?? labelOf(toolCall, dev))}
                   </span>
                   <span className="tool-step__meta">
-                    {toolCall.durationMs !== undefined && formatDuration(toolCall.durationMs)}
-                    {toolCall.status === 'error' && ' · erro'}
-                    {dev && ` · ${toolCall.name} · ${toolCall.id.slice(0, 8)}`}
+                    {dev && toolCall.durationMs !== undefined && `${formatDuration(toolCall.durationMs)} · `}
+                    {dev && `${toolCall.name} · ${toolCall.id.slice(0, 8)}`}
                   </span>
                 </div>
                 {dev && (toolCall.input || toolCall.result) && (

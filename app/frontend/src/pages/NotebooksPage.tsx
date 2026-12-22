@@ -1,126 +1,124 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useActiveAuth } from '../auth/useActiveAuth'
-import { apiFetch, ApiError } from '../api/client'
+import { apiFetch, friendlyError } from '../api/client'
 import type { Notebook, Page } from '../api/types'
-import Navbar from '../components/Navbar'
+import { formatDate } from '../format'
+import AppShell from '../components/AppShell'
+import CreateNotebookModal from '../components/CreateNotebookModal'
+import LoadError from '../components/LoadError'
 import Modal from '../components/Modal'
 import Button from '../components/ui/Button'
-import Input from '../components/ui/Input'
 import Card from '../components/ui/Card'
-import { IconArrowRight, IconBook, IconPlus, IconTrash } from '../components/icons'
+import { IconBook, IconPlus, IconTrash } from '../components/icons'
 
 export default function NotebooksPage() {
   const { token } = useActiveAuth()
-  const navigate = useNavigate()
 
   const [notebooks, setNotebooks] = useState<Notebook[]>([])
-  const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [toDelete, setToDelete] = useState<Notebook | null>(null)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    apiFetch<Page<Notebook>>('/api/v1/notebooks', token).then((page) => setNotebooks(page.content)).finally(() => setLoading(false))
-  }, [token])
+    let cancelled = false
+    setLoadState('loading')
+    apiFetch<Page<Notebook>>('/api/v1/notebooks', token)
+      .then((page) => {
+        if (cancelled) return
+        setNotebooks(page.content)
+        setLoadState('ready')
+      })
+      .catch(() => {
+        if (!cancelled) setLoadState('failed')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [token, attempt])
 
-  async function handleDeleteNotebook(notebookId: string) {
-    if (!window.confirm('Apagar este notebook? Essa ação não pode ser desfeita.')) return
-    const index = notebooks.findIndex((notebook) => notebook.id === notebookId)
+  async function handleDelete(removed: Notebook) {
+    setToDelete(null)
+    const index = notebooks.findIndex((notebook) => notebook.id === removed.id)
     if (index === -1) return
-    const removed = notebooks[index]
 
     setError(null)
-    setNotebooks((current) => current.filter((notebook) => notebook.id !== notebookId))
+    setNotebooks((current) => current.filter((notebook) => notebook.id !== removed.id))
     try {
-      await apiFetch<void>(`/api/v1/notebooks/${notebookId}`, token, { method: 'DELETE' })
+      await apiFetch<void>(`/api/v1/notebooks/${removed.id}`, token, { method: 'DELETE' })
     } catch (err) {
       setNotebooks((current) => [...current.slice(0, index), removed, ...current.slice(index)])
-      setError(err instanceof ApiError ? err.message : 'Falha ao apagar notebook')
-    }
-  }
-
-  async function handleCreate(event: React.FormEvent) {
-    event.preventDefault()
-    setError(null)
-    try {
-      const created = await apiFetch<Notebook>('/api/v1/notebooks', token, {
-        method: 'POST',
-        body: JSON.stringify({ name }),
-      })
-      setNotebooks((current) => [created, ...current])
-      setName('')
-      setModalOpen(false)
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Falha ao criar notebook')
+      setError(friendlyError(err, `Não foi possível excluir “${removed.name}”. Tente de novo.`))
     }
   }
 
   return (
-    <div className="page">
-      <Navbar title="NotebookLM" />
-
-      <div className="page-body">
-        <section className="section">
-          <div className="section-header">
-            <h2 className="section-title">Seus notebooks</h2>
-            <Button onClick={() => setModalOpen(true)}>
-              <IconPlus size={16} />
-              novo notebook
-            </Button>
+    <AppShell>
+      <div className="notebooks-page">
+        <h1>Seus notebooks</h1>
+        {error && <p role="alert" className="error-text">{error}</p>}
+        {loadState === 'ready' && notebooks.length === 0 && (
+          <p className="text-muted">
+            Um notebook reúne documentos e links sobre um assunto para você fazer perguntas sobre eles. Crie o primeiro para começar.
+          </p>
+        )}
+        {loadState === 'failed' ? (
+          <LoadError message="Não foi possível carregar seus notebooks." onRetry={() => setAttempt(attempt + 1)} />
+        ) : loadState === 'loading' ? (
+          <div className="grid-cards" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <span key={i} className="skeleton skeleton--card" />
+            ))}
           </div>
-          {loading ? (
-            <div className="grid-cards" aria-busy="true">
-              {[0, 1, 2].map((i) => (
-                <span key={i} className="skeleton skeleton--card" />
-              ))}
-            </div>
-          ) : notebooks.length === 0 ? (
-            <p className="empty-state">Nenhum notebook ainda — crie o primeiro.</p>
-          ) : (
-            <div className="grid-cards">
-              {notebooks.map((notebook) => (
-                <Card key={notebook.id} className="notebook-card">
-                  <div className="notebook-card-header">
-                    <span className="notebook-card-name">
-                      <IconBook size={16} />
-                      {notebook.name}
-                    </span>
-                    <button
-                      className="icon-button"
-                      title="Apagar notebook"
-                      onClick={() => handleDeleteNotebook(notebook.id)}
-                    >
-                      <IconTrash size={16} />
-                    </button>
-                  </div>
-                  <Button variant="secondary" onClick={() => navigate(`/notebooks/${notebook.id}`)}>
-                    abrir
-                    <IconArrowRight size={16} />
-                  </Button>
-                </Card>
-              ))}
-            </div>
-          )}
-        </section>
+        ) : (
+          <div className="grid-cards">
+            <button type="button" className="ui-card notebook-card notebook-card--new" onClick={() => setCreateOpen(true)}>
+              <IconPlus size={24} />
+              Criar notebook
+            </button>
+            {notebooks.map((notebook) => (
+              <Card key={notebook.id} className="notebook-card">
+                <div className="section-header">
+                  <IconBook size={24} />
+                  <button
+                    type="button"
+                    className="icon-button notebook-card-delete"
+                    title="Excluir notebook"
+                    aria-label={`Excluir notebook ${notebook.name}`}
+                    onClick={() => setToDelete(notebook)}
+                  >
+                    <IconTrash size={16} />
+                  </button>
+                </div>
+                <span className="item-text">
+                  <Link to={`/notebooks/${notebook.id}`} className="notebook-card-link" title={notebook.name}>
+                    {notebook.name}
+                  </Link>
+                  <small className="text-muted">{formatDate(notebook.createdAt)}</small>
+                </span>
+              </Card>
+            ))}
+          </div>
+        )}
       </div>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Novo notebook">
-        <form onSubmit={handleCreate} className="stack">
-          <Input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Nome do notebook"
-            autoFocus
-            required
-          />
-          {error && <p role="alert">{error}</p>}
-          <Button type="submit" className="full-width">
-            <IconPlus size={16} />
-            criar
+      <CreateNotebookModal open={createOpen} onClose={() => setCreateOpen(false)} token={token} />
+
+      <Modal open={toDelete !== null} onClose={() => setToDelete(null)} title="Excluir notebook">
+        <p>
+          Excluir <strong>{toDelete?.name}</strong>, com todas as fontes e conversas? Não dá para desfazer.
+        </p>
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setToDelete(null)}>
+            Cancelar
           </Button>
-        </form>
+          <Button variant="danger" onClick={() => toDelete && handleDelete(toDelete)}>
+            Excluir
+          </Button>
+        </div>
       </Modal>
-    </div>
+    </AppShell>
   )
 }

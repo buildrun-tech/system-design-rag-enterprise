@@ -70,6 +70,7 @@ aws:
     bucket-name: ${S3_BUCKET_NAME:}
   sqs:
     ingestion-queue-url: ${SQS_INGESTION_QUEUE_URL:}
+    ingestion-max-receive-count: ${SQS_INGESTION_MAX_RECEIVE_COUNT:5}
 
 outbox:
   poll-interval: ${OUTBOX_POLL_INTERVAL:1s}

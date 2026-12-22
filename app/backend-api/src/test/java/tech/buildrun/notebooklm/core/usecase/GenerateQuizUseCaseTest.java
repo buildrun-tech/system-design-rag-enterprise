@@ -119,7 +119,7 @@ class GenerateQuizUseCaseTest {
     void generateFallsBackToReadySourcesOfNotebookWhenNoneActive() {
         stubQuizStore();
         stubConversation(Set.of());
-        Source ready = Source.restore(sourceId, notebookId, "d", SourceType.FILE, "k", null, SourceStatus.READY,
+        Source ready = Source.restore(sourceId, notebookId, "d", SourceType.FILE, "k", null, SourceStatus.READY, null,
                 null, null);
         when(sourceRepository.findByNotebookIdAndStatus(notebookId, SourceStatus.READY)).thenReturn(List.of(ready));
         stubHappyPath();

@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes } from 'react'
 import './ui.css'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary'
+  variant?: 'primary' | 'secondary' | 'danger'
 }
 
 export default function Button({ variant = 'primary', className, ...props }: ButtonProps) {

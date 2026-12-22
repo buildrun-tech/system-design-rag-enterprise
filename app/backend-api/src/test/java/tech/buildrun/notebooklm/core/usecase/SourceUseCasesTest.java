@@ -70,7 +70,7 @@ class SourceUseCasesTest {
         when(sourceRepository.save(any(Source.class))).thenAnswer(invocation -> {
             Source s = invocation.getArgument(0);
             return Source.restore(s.id() != null ? s.id() : SOURCE_ID, s.notebookId(), s.name(), s.type(), s.s3Key(),
-                    s.url(), s.status(), s.errorMessage(), s.createdAt());
+                    s.url(), s.status(), null, s.errorMessage(), s.createdAt());
         });
     }
 
@@ -155,7 +155,7 @@ class SourceUseCasesTest {
     void deleteRemovesFileChunksAndSource() {
         UUID sourceId = UUID.randomUUID();
         Source source = Source.restore(sourceId, notebookId, "doc.pdf", SourceType.FILE, "some/key", null,
-                SourceStatus.READY, null, null);
+                SourceStatus.READY, null, null, null);
         GetSourcePort getSource = (n, s, o) -> source;
 
         new DeleteSourceUseCase(getSource, sourceRepository, fileStorage, chunkStore)
@@ -171,7 +171,7 @@ class SourceUseCasesTest {
     void deleteWithoutFileSkipsStorage() {
         UUID sourceId = UUID.randomUUID();
         Source source = Source.restore(sourceId, notebookId, "p", SourceType.URL, null, "https://x",
-                SourceStatus.PENDING, null, null);
+                SourceStatus.PENDING, null, null, null);
 
         new DeleteSourceUseCase((n, s, o) -> source, sourceRepository, fileStorage, chunkStore)
                 .delete(notebookId, sourceId, ownerId);

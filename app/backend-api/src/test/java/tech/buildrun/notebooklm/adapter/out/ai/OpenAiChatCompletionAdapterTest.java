@@ -319,7 +319,7 @@ class OpenAiChatCompletionAdapterTest {
     }
 
     private Source sourceNamed(UUID id, String name) {
-        return Source.restore(id, UUID.randomUUID(), name, SourceType.FILE, "key", null, SourceStatus.READY, null, null);
+        return Source.restore(id, UUID.randomUUID(), name, SourceType.FILE, "key", null, SourceStatus.READY, null, null, null);
     }
 
     @Test

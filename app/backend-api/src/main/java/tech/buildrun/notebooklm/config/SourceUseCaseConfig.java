@@ -4,22 +4,27 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tech.buildrun.notebooklm.core.port.in.AddUrlSourcePort;
 import tech.buildrun.notebooklm.core.port.in.DeleteSourcePort;
 import tech.buildrun.notebooklm.core.port.in.GetSourcePort;
 import tech.buildrun.notebooklm.core.port.in.IngestSourcePort;
 import tech.buildrun.notebooklm.core.port.in.ListSourcesPort;
+import tech.buildrun.notebooklm.core.port.in.MarkSourceFailedPort;
 import tech.buildrun.notebooklm.core.port.in.UploadSourcePort;
 import tech.buildrun.notebooklm.core.port.out.DocumentEnrichmentPort;
 import tech.buildrun.notebooklm.core.port.out.ChunkStorePort;
 import tech.buildrun.notebooklm.core.port.out.DocumentExtractionPort;
 import tech.buildrun.notebooklm.core.port.out.FileStoragePort;
 import tech.buildrun.notebooklm.core.port.out.IngestionQueuePort;
+import tech.buildrun.notebooklm.core.port.out.WebPagePort;
 import tech.buildrun.notebooklm.core.port.out.persistence.NotebookRepositoryPort;
 import tech.buildrun.notebooklm.core.port.out.persistence.SourceRepositoryPort;
+import tech.buildrun.notebooklm.core.usecase.AddUrlSourceUseCase;
 import tech.buildrun.notebooklm.core.usecase.DeleteSourceUseCase;
 import tech.buildrun.notebooklm.core.usecase.GetSourceUseCase;
 import tech.buildrun.notebooklm.core.usecase.IngestSourceUseCase;
 import tech.buildrun.notebooklm.core.usecase.ListSourcesUseCase;
+import tech.buildrun.notebooklm.core.usecase.MarkSourceFailedUseCase;
 import tech.buildrun.notebooklm.core.usecase.UploadSourceUseCase;
 
 @Configuration
@@ -56,7 +61,20 @@ public class SourceUseCaseConfig {
     @Bean
     IngestSourcePort ingestSourcePort(SourceRepositoryPort sources, FileStoragePort storage,
                                       DocumentExtractionPort extraction, DocumentEnrichmentPort enrichment,
-                                      ChunkStorePort chunks) {
-        return new IngestSourceUseCase(sources, storage, extraction, enrichment, chunks);
+                                      ChunkStorePort chunks, WebPagePort webPage) {
+        return new IngestSourceUseCase(sources, storage, extraction, enrichment, chunks, webPage);
+    }
+
+    @Bean
+    AddUrlSourcePort addUrlSourcePort(SourceRepositoryPort sources, NotebookRepositoryPort notebooks,
+                                      IngestionQueuePort queue, PlatformTransactionManager transactionManager) {
+        AddUrlSourceUseCase useCase = new AddUrlSourceUseCase(sources, notebooks, queue);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        return command -> tx.execute(status -> useCase.add(command));
+    }
+
+    @Bean
+    MarkSourceFailedPort markSourceFailedPort(SourceRepositoryPort sources) {
+        return new MarkSourceFailedUseCase(sources);
     }
 }
