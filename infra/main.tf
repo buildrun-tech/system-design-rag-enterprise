@@ -34,12 +34,17 @@ module "frontend_bucket" {
   policy_documents = [module.cloudfront_spa.bucket_policy_json]
 }
 
+locals {
+  ingest_max_receive_count = 5
+}
+
 module "ingest_queue" {
   source = "./modules/sqs-queue"
 
   name = "${local.name_prefix}-ingest-queue"
 
   visibility_timeout_seconds = 180
+  max_receive_count          = local.ingest_max_receive_count
 }
 
 module "cloudfront_spa" {
@@ -194,6 +199,7 @@ module "ecs_service" {
     APP_ENV                                  = var.environment
     S3_BUCKET_NAME                           = module.sources_bucket.bucket_name
     SQS_INGESTION_QUEUE_URL                  = module.ingest_queue.queue_url
+    SQS_INGESTION_MAX_RECEIVE_COUNT          = local.ingest_max_receive_count
     COGNITO_USER_POOL_ID                     = module.cognito_user_pool.user_pool_id
     COGNITO_CLIENT_ID                        = module.cognito_user_pool.client_id
     APP_CORS_ALLOWED_ORIGINS                 = local.cloudfront_origin

@@ -1,26 +1,29 @@
+/* Valores de DESIGN.md. --text é só para conteúdo secundário; texto principal usa --text-h. */
 :root {
-  /* DESIGN.md: texto no primary usa --text-h (preto), --text (roxo-acinzentado)
-     fica só pra conteúdo secundário — primary puro em texto de corpo falha WCAG AA */
-  --text: #8e8ea0;
-  --text-h: #000;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
+  --bg: #f8f8f8;
+  --surface: #fff;
+  --surface-muted: #f0f0f1;
+  --border: #e3e3e5;
+  --text-h: #1f1f1f;
+  --text: #5f6368;
   --accent: #0d0d0d;
+  --accent-hover: #3a3a3a;
   --on-accent: #fff;
-  --accent-bg: rgba(13, 13, 13, 0.06);
   --accent-border: rgba(13, 13, 13, 0.4);
-  --social-bg: rgba(244, 243, 236, 0.5);
+  --danger: #b3261e;
+  --on-danger: #fff;
+  --success: #137333;
 
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
   --space-1: 8px;
   --space-2: 16px;
   --space-3: 24px;
   --space-4: 32px;
-  --radius-sm: 8px;
+  --radius-sm: 12px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
   --motion: 400ms ease;
 
   font: 16px/150% var(--sans);
@@ -31,86 +34,79 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 768px) {
-    font-size: 15px;
-  }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --text: #9ca3af;
-  --text-h: #f3f4f6;
-  --bg: #16171d;
-  --border: #2e303a;
-  --code-bg: #1f2028;
+  --bg: #131314;
+  --surface: #1e1f20;
+  --surface-muted: #2a2b2d;
+  --border: #3c4043;
+  --text-h: #e8eaed;
+  --text: #9aa0a6;
   --accent: #f3f4f6;
+  --accent-hover: #cfd2d6;
   --on-accent: #16171d;
-  --accent-bg: rgba(243, 244, 246, 0.1);
   --accent-border: rgba(243, 244, 246, 0.4);
-  --social-bg: rgba(47, 48, 58, 0.5);
+  --danger: #f2b8b5;
+  --on-danger: #601410;
+  --success: #81c995;
 }
 
-:root[data-theme='dark'] #social .button-icon {
-  filter: invert(1) brightness(2);
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-}
-
+body,
 h1,
-h2 {
-  font-family: var(--heading);
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 48px;
-  font-weight: 700;
-  line-height: 1.5;
-  margin: var(--space-4) 0;
-  @media (max-width: 768px) {
-    font-size: 32px;
-    margin: var(--space-3) 0;
-  }
-}
-h2 {
-  font-size: 32px;
-  font-weight: 600;
-  line-height: 1.5;
-  margin: 0 0 var(--space-1);
-  @media (max-width: 768px) {
-    font-size: 24px;
-  }
-}
+h2,
 p {
   margin: 0;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+h1 {
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+a {
+  color: inherit;
 }
 
 code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 0.9em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  h1 {
+    font-size: 24px;
+  }
+}
+
+/* spinner e barra de progresso ficam de fora: parados ou pulsando, parecem travados */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.icon-spinner, .progress__bar),
+  *::before,
+  *::after,
+  *::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
 }

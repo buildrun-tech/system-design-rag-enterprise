@@ -1,5 +1,6 @@
 package tech.buildrun.notebooklm.adapter.in.web.dto;
 
+import tech.buildrun.notebooklm.core.domain.source.SourceErrorCode;
 import tech.buildrun.notebooklm.core.domain.source.SourceStatus;
 import tech.buildrun.notebooklm.core.domain.source.SourceType;
 
@@ -21,6 +22,7 @@ public record NotebookDetailResponse(
             String name,
             SourceType type,
             SourceStatus status,
+            SourceErrorCode errorCode,
             String errorMessage,
             Instant createdAt
     ) {

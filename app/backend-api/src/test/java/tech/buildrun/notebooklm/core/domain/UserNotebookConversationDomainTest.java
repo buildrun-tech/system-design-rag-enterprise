@@ -124,7 +124,7 @@ class UserNotebookConversationDomainTest {
         Conversation conversation = Conversation.create(notebookId);
         UUID sourceId = UUID.randomUUID();
         Source own = Source.restore(sourceId, notebookId, "a.pdf", SourceType.FILE, "k", null,
-                SourceStatus.READY, null, null);
+                SourceStatus.READY, null, null, null);
 
         conversation.activateOnly(Set.of(sourceId), List.of(own));
 
@@ -137,7 +137,7 @@ class UserNotebookConversationDomainTest {
         Conversation conversation = Conversation.create(notebookId);
         UUID foreignId = UUID.randomUUID();
         Source foreign = Source.restore(foreignId, UUID.randomUUID(), "b.pdf", SourceType.FILE, "k", null,
-                SourceStatus.READY, null, null);
+                SourceStatus.READY, null, null, null);
 
         assertThatThrownBy(() -> conversation.activateOnly(Set.of(foreignId), List.of(foreign)))
                 .isInstanceOf(InvalidSourceIdsException.class);

@@ -1,5 +1,11 @@
 package tech.buildrun.notebooklm.adapter.out.web;
 
+import org.apache.tika.exception.TikaException;
+import org.apache.tika.io.TikaInputStream;
+import org.apache.tika.metadata.Metadata;
+import org.apache.tika.metadata.TikaCoreProperties;
+import org.apache.tika.parser.AutoDetectParser;
+import org.apache.tika.parser.ParseContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -11,12 +17,19 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.DefaultHandler;
+import tech.buildrun.notebooklm.core.domain.exception.SourceIngestionException;
+import tech.buildrun.notebooklm.core.domain.source.SourceErrorCode;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult;
+import tech.buildrun.notebooklm.core.domain.web.WebPage;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult.Failure;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult.Reason;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult.Success;
 import tech.buildrun.notebooklm.core.port.out.WebContentPort;
+import tech.buildrun.notebooklm.core.port.out.WebPagePort;
 
 import java.io.IOException;
 import java.net.URI;
@@ -33,20 +46,25 @@ import java.util.Set;
  * ponytail: o read timeout cobre a chegada dos headers; um corpo enviado a conta-gotas não é interrompido.
  */
 @Component
-public class HttpWebContentAdapter implements WebContentPort {
+public class HttpWebContentAdapter implements WebContentPort, WebPagePort {
 
     private static final Logger logger = LoggerFactory.getLogger(HttpWebContentAdapter.class);
 
     static final int MAX_REDIRECTS = 3;
     static final int MAX_BYTES = 1024 * 1024;
     static final int MAX_CHARS = 20_000;
+    static final int MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
+    private static final Set<String> PAGE_TYPES = Set.of("text/html", "application/xhtml+xml", "text/plain", "text/markdown");
     private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
     private static final Set<String> TEXT_TYPES = Set.of("text/plain", "text/markdown", "application/json");
 
     private record Step(URI next, WebContentResult result) {}
 
+    private record Page(URI next, byte[] body) {}
+
     private final UrlGuard guard;
     private final RestClient client;
+    private final boolean httpsOnly;
 
     @Autowired
     public HttpWebContentAdapter(UrlGuard guard) {
@@ -54,7 +72,12 @@ public class HttpWebContentAdapter implements WebContentPort {
     }
 
     HttpWebContentAdapter(UrlGuard guard, Duration connectTimeout, Duration readTimeout) {
+        this(guard, connectTimeout, readTimeout, true);
+    }
+
+    HttpWebContentAdapter(UrlGuard guard, Duration connectTimeout, Duration readTimeout, boolean httpsOnly) {
         this.guard = guard;
+        this.httpsOnly = httpsOnly;
         HttpClient httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(connectTimeout).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
         factory.setReadTimeout(readTimeout);
@@ -69,6 +92,77 @@ public class HttpWebContentAdapter implements WebContentPort {
         WebContentResult result = doFetch(url);
         if (result instanceof Failure failure) logger.info("web fetch falhou reason={}", failure.reason());
         return result;
+    }
+
+    @Override
+    public WebPage download(String url) {
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (java.net.URISyntaxException e) {
+            throw new SourceIngestionException(SourceErrorCode.INVALID_URL, e);
+        }
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (httpsOnly && !"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new SourceIngestionException(SourceErrorCode.INVALID_URL);
+            }
+            Optional<Failure> blocked = guard.check(uri);
+            if (blocked.isPresent()) {
+                throw new SourceIngestionException(blocked.get().reason() == Reason.BLOCKED_HOST
+                        ? SourceErrorCode.BLOCKED_URL : SourceErrorCode.INVALID_URL);
+            }
+            Page page;
+            try {
+                page = get(uri);
+            } catch (ResourceAccessException e) {
+                throw new SourceIngestionException(SourceErrorCode.PAGE_UNAVAILABLE, e);
+            }
+            if (page.body() != null) return new WebPage(page.body(), titleOf(page.body()));
+            uri = page.next();
+        }
+        throw new SourceIngestionException(SourceErrorCode.INVALID_URL);
+    }
+
+    private static String titleOf(byte[] bytes) {
+        Metadata metadata = new Metadata();
+        try (TikaInputStream input = TikaInputStream.get(bytes)) {
+            new AutoDetectParser().parse(input, new DefaultHandler(), metadata, new ParseContext());
+        } catch (IOException | SAXException | TikaException e) {
+            logger.info("título da página não extraído: {}", e.getClass().getSimpleName());
+        }
+        return metadata.get(TikaCoreProperties.TITLE);
+    }
+
+    private Page get(URI uri) {
+        return client.get().uri(uri).exchange((request, response) -> {
+            int status = response.getStatusCode().value();
+            if (REDIRECTS.contains(status)) {
+                String location = response.getHeaders().getFirst(HttpHeaders.LOCATION);
+                if (location == null || location.isBlank()) throw new SourceIngestionException(SourceErrorCode.INVALID_URL);
+                try {
+                    return new Page(uri.resolve(location.strip()), null);
+                } catch (IllegalArgumentException e) {
+                    throw new SourceIngestionException(SourceErrorCode.INVALID_URL, e);
+                }
+            }
+            if (response.getStatusCode().isError()) throw new SourceIngestionException(errorCodeFor(status));
+            MediaType type = response.getHeaders().getContentType();
+            if (type == null || !PAGE_TYPES.contains(type.getType() + "/" + type.getSubtype())) {
+                throw new SourceIngestionException(SourceErrorCode.UNSUPPORTED_CONTENT);
+            }
+            byte[] bytes = response.getBody().readNBytes(MAX_DOWNLOAD_BYTES + 1);
+            if (bytes.length > MAX_DOWNLOAD_BYTES) throw new SourceIngestionException(SourceErrorCode.CONTENT_TOO_LARGE);
+            if (bytes.length == 0) throw new SourceIngestionException(SourceErrorCode.NO_READABLE_CONTENT);
+            return new Page(null, bytes);
+        });
+    }
+
+    private static SourceErrorCode errorCodeFor(int status) {
+        return switch (status) {
+            case 404, 410 -> SourceErrorCode.PAGE_NOT_FOUND;
+            case 408, 429 -> SourceErrorCode.PAGE_UNAVAILABLE;
+            default -> status >= 500 ? SourceErrorCode.PAGE_UNAVAILABLE : SourceErrorCode.ACCESS_DENIED;
+        };
     }
 
     private WebContentResult doFetch(String url) {

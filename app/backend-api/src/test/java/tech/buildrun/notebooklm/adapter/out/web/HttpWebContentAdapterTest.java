@@ -4,6 +4,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tech.buildrun.notebooklm.core.domain.exception.SourceIngestionException;
+import tech.buildrun.notebooklm.core.domain.source.SourceErrorCode;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult.Failure;
 import tech.buildrun.notebooklm.core.domain.web.WebContentResult.Reason;
@@ -16,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class HttpWebContentAdapterTest {
 
@@ -169,5 +172,56 @@ class HttpWebContentAdapterTest {
         assertThat(reasonOf(adapter.fetch("  "))).isEqualTo(Reason.INVALID_URL);
         assertThat(reasonOf(adapter.fetch("ht tp://x"))).isEqualTo(Reason.INVALID_URL);
         assertThat(reasonOf(adapter.fetch("file:///etc/passwd"))).isEqualTo(Reason.INVALID_URL);
+    }
+
+    private HttpWebContentAdapter downloader() {
+        UrlGuard guard = new UrlGuard(a -> a.getHostAddress().equals("127.0.0.2"));
+        return new HttpWebContentAdapter(guard, Duration.ofSeconds(2), Duration.ofMillis(500), false);
+    }
+
+    private void assertDownloadFails(String target, SourceErrorCode code) {
+        assertThatThrownBy(() -> downloader().download(target))
+                .isInstanceOfSatisfying(SourceIngestionException.class, e -> assertThat(e.code()).isEqualTo(code));
+    }
+
+    @Test
+    void downloadReturnsRawBytes() {
+        serve("/raw", "text/html", "<p>bruto</p>");
+        assertThat(downloader().download(url("/raw")).content()).asString().isEqualTo("<p>bruto</p>");
+    }
+
+    @Test
+    void downloadExtractsPageTitle() {
+        serve("/t", "text/html; charset=utf-8",
+                "<html><head><title>Guia de ingestão</title></head><body>x</body></html>");
+        serve("/sem", "text/plain", "só texto");
+
+        assertThat(downloader().download(url("/t")).title()).isEqualTo("Guia de ingestão");
+        assertThat(downloader().download(url("/sem")).title()).isNull();
+    }
+
+    @Test
+    void downloadMapsFailuresToErrorCodes() {
+        serve("/404", 404, "text/html", new byte[0]);
+        serve("/503", 503, "text/html", new byte[0]);
+        serve("/403", 403, "text/html", new byte[0]);
+        serve("/pdf", "application/pdf", "%PDF");
+        serve("/big", 200, "text/html", new byte[HttpWebContentAdapter.MAX_DOWNLOAD_BYTES + 1]);
+        redirect("/blocked", "http://127.0.0.2/x");
+
+        assertDownloadFails(url("/404"), SourceErrorCode.PAGE_NOT_FOUND);
+        assertDownloadFails(url("/503"), SourceErrorCode.PAGE_UNAVAILABLE);
+        assertDownloadFails(url("/403"), SourceErrorCode.ACCESS_DENIED);
+        assertDownloadFails(url("/pdf"), SourceErrorCode.UNSUPPORTED_CONTENT);
+        assertDownloadFails(url("/big"), SourceErrorCode.CONTENT_TOO_LARGE);
+        assertDownloadFails(url("/blocked"), SourceErrorCode.BLOCKED_URL);
+        assertDownloadFails("http://host-que-nao-existe.invalid/", SourceErrorCode.INVALID_URL);
+    }
+
+    @Test
+    void downloadRequiresHttpsByDefault() {
+        assertThatThrownBy(() -> adapter.download(url("/raw")))
+                .isInstanceOfSatisfying(SourceIngestionException.class,
+                        e -> assertThat(e.code()).isEqualTo(SourceErrorCode.INVALID_URL));
     }
 }

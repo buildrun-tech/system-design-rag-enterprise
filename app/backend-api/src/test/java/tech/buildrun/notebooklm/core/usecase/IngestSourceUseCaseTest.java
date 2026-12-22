@@ -6,7 +6,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tech.buildrun.notebooklm.core.domain.exception.SourceIngestionException;
 import tech.buildrun.notebooklm.core.domain.exception.SourceNotFoundException;
+import tech.buildrun.notebooklm.core.domain.source.SourceErrorCode;
+import tech.buildrun.notebooklm.core.domain.web.WebPage;
+import tech.buildrun.notebooklm.core.port.out.WebPagePort;
 import tech.buildrun.notebooklm.core.domain.source.DocumentChunk;
 import tech.buildrun.notebooklm.core.domain.source.Source;
 import tech.buildrun.notebooklm.core.domain.source.SourceStatus;
@@ -47,16 +51,18 @@ class IngestSourceUseCaseTest {
     private DocumentEnrichmentPort enrichment;
     @Mock
     private ChunkStorePort chunkStore;
+    @Mock
+    private WebPagePort webPage;
 
     private final UUID sourceId = UUID.randomUUID();
     private final List<DocumentChunk> chunks = List.of(new DocumentChunk("hello", Map.of()));
 
     private IngestSourceUseCase useCase() {
-        return new IngestSourceUseCase(sourceRepository, fileStorage, extraction, enrichment, chunkStore);
+        return new IngestSourceUseCase(sourceRepository, fileStorage, extraction, enrichment, chunkStore, webPage);
     }
 
     private Source source(SourceStatus status) {
-        return Source.restore(sourceId, UUID.randomUUID(), "doc.md", SourceType.FILE, "some/key", null, status,
+        return Source.restore(sourceId, UUID.randomUUID(), "doc.md", SourceType.FILE, "some/key", null, status, null,
                 null, null);
     }
 
@@ -109,31 +115,60 @@ class IngestSourceUseCaseTest {
     }
 
     @Test
-    void ingestMarksFailedAndRethrowsWhenEnrichmentFails() {
+    void ingestPropagatesFailureWithoutDecidingStatus() {
         Source source = source(SourceStatus.PENDING);
         when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
         stubPipeline();
         when(enrichment.enrich(anyList(), any(Runnable.class))).thenThrow(new IllegalStateException("llm down"));
 
-        assertThatThrownBy(() -> useCase().ingest(sourceId, () -> { }))
-                .isInstanceOf(RuntimeException.class)
-                .hasCauseInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> useCase().ingest(sourceId, () -> { })).isInstanceOf(IllegalStateException.class);
 
-        assertThat(source.status()).isEqualTo(SourceStatus.FAILED);
-        assertThat(source.errorMessage()).contains("llm down");
+        assertThat(source.status()).isEqualTo(SourceStatus.PROCESSING);
         verify(chunkStore, never()).index(any(), anyList());
     }
 
+    private Source urlSource(String s3Key) {
+        return Source.restore(sourceId, UUID.randomUUID(), "example.com", SourceType.URL, s3Key,
+                "https://example.com", SourceStatus.PENDING, null, null, null);
+    }
+
     @Test
-    void ingestMarksFailedWhenStorageFails() {
-        Source source = source(SourceStatus.PENDING);
+    void ingestDownloadsAndStoresSnapshotOfUrlSource() {
+        Source source = urlSource(null);
         when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source));
-        when(fileStorage.download("some/key")).thenThrow(new java.io.UncheckedIOException(new java.io.IOException("s3")));
+        when(webPage.download("https://example.com")).thenReturn(new WebPage("<p>oi</p>".getBytes(), "Título da página"));
+        when(fileStorage.download(anyString())).thenReturn(new ByteArrayInputStream("<p>oi</p>".getBytes()));
+        when(extraction.extractAndSplit(any(), anyString())).thenReturn(chunks);
+        when(enrichment.enrich(anyList(), any(Runnable.class))).thenReturn(chunks);
 
-        assertThatThrownBy(() -> useCase().ingest(sourceId, () -> { })).isInstanceOf(RuntimeException.class);
+        useCase().ingest(sourceId, () -> { });
 
-        assertThat(source.status()).isEqualTo(SourceStatus.FAILED);
-        assertThat(source.errorMessage()).isNotNull();
+        assertThat(source.s3Key()).isEqualTo("url-sources/%s/%s/page.html".formatted(source.notebookId(), sourceId));
+        assertThat(source.name()).isEqualTo("Título da página");
+        verify(fileStorage).store(org.mockito.ArgumentMatchers.eq(source.s3Key()), any());
+        assertThat(source.status()).isEqualTo(SourceStatus.READY);
+    }
+
+    @Test
+    void ingestReusesSnapshotOnRedelivery() {
+        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(urlSource("some/key")));
+        stubPipeline();
+        when(enrichment.enrich(anyList(), any(Runnable.class))).thenReturn(chunks);
+
+        useCase().ingest(sourceId, () -> { });
+
+        verify(webPage, never()).download(any());
+    }
+
+    @Test
+    void ingestFailsWhenThereIsNoReadableText() {
+        when(sourceRepository.findById(sourceId)).thenReturn(Optional.of(source(SourceStatus.PENDING)));
+        when(fileStorage.download("some/key")).thenReturn(new ByteArrayInputStream(new byte[0]));
+        when(extraction.extractAndSplit(any(), anyString())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> useCase().ingest(sourceId, () -> { }))
+                .isInstanceOfSatisfying(SourceIngestionException.class,
+                        e -> assertThat(e.code()).isEqualTo(SourceErrorCode.NO_READABLE_CONTENT));
     }
 
     @Test

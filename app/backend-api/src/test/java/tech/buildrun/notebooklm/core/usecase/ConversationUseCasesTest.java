@@ -57,7 +57,7 @@ class ConversationUseCasesTest {
     }
 
     private Source source(UUID id, UUID inNotebook, SourceStatus status) {
-        return Source.restore(id, inNotebook, "doc.pdf", SourceType.FILE, "key", null, status, null, null);
+        return Source.restore(id, inNotebook, "doc.pdf", SourceType.FILE, "key", null, status, null, null, null);
     }
 
     private CreateConversationUseCase createUseCase() {

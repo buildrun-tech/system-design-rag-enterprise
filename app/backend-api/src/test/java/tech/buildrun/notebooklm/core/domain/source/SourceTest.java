@@ -63,10 +63,11 @@ class SourceTest {
         Source source = pending();
         source.markProcessing();
 
-        source.markFailed("boom");
+        source.markFailed(SourceErrorCode.PAGE_NOT_FOUND);
 
         assertThat(source.status()).isEqualTo(SourceStatus.FAILED);
-        assertThat(source.errorMessage()).isEqualTo("boom");
+        assertThat(source.errorMessage()).isEqualTo("Página não encontrada.");
+        assertThat(source.errorCode()).isEqualTo(SourceErrorCode.PAGE_NOT_FOUND);
     }
 
     @Test
@@ -75,7 +76,7 @@ class SourceTest {
         source.markProcessing();
         source.markReady();
 
-        source.markFailed("late duplicate");
+        source.markFailed(SourceErrorCode.INTERNAL_ERROR);
 
         assertThat(source.status()).isEqualTo(SourceStatus.READY);
         assertThat(source.errorMessage()).isNull();
@@ -88,5 +89,17 @@ class SourceTest {
 
         assertThat(source.belongsTo(notebookId)).isTrue();
         assertThat(source.belongsTo(UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void pageTitleReplacesOnlyTheDefaultName() {
+        Source byDefault = Source.create(UUID.randomUUID(), "example.com/a", SourceType.URL, null, "https://example.com/a");
+        Source byUser = Source.create(UUID.randomUUID(), "Meu nome", SourceType.URL, null, "https://example.com/a");
+
+        byDefault.titled("  Guia \n rápido ");
+        byUser.titled("Guia rápido");
+
+        assertThat(byDefault.name()).isEqualTo("Guia rápido");
+        assertThat(byUser.name()).isEqualTo("Meu nome");
     }
 }

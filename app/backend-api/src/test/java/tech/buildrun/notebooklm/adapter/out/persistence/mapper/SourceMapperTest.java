@@ -16,7 +16,7 @@ class SourceMapperTest {
     @Test
     void roundTripPreservesAllFields() {
         Source source = Source.restore(UUID.randomUUID(), UUID.randomUUID(), "doc.pdf", SourceType.FILE, "k", null,
-                SourceStatus.FAILED, "boom", Instant.now());
+                SourceStatus.FAILED, null, "boom", Instant.now());
 
         SourceJpaEntity entity = SourceMapper.toEntity(source);
         Source back = SourceMapper.toDomain(entity);

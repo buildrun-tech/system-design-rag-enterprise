@@ -74,7 +74,7 @@ class SendMessageUseCaseTest {
         conversation(Set.of());
         UUID readyId = UUID.randomUUID();
         when(sources.findByNotebookIdAndStatus(notebookId, SourceStatus.READY))
-                .thenReturn(List.of(Source.restore(readyId, notebookId, "doc.pdf", SourceType.FILE, "k", null, SourceStatus.READY, null, null)));
+                .thenReturn(List.of(Source.restore(readyId, notebookId, "doc.pdf", SourceType.FILE, "k", null, SourceStatus.READY, null, null, null)));
         CitedSource cited = new DocumentSource(readyId, "doc.pdf", List.of(new CitedChunk(0, "txt")));
         chat.script = l -> {
             l.onToolCall(new ToolEvent("1", "t", "T", ToolEvent.Status.start, "{}", null, null, null));

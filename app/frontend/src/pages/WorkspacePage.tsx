@@ -1,35 +1,46 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { useActiveAuth } from '../auth/useActiveAuth'
+import { Link, useParams } from 'react-router-dom'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
-import { apiFetch, handleUnauthorized } from '../api/client'
-import type { CitedSource, Conversation, ConversationMessage, Source, ToolCall } from '../api/types'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-
-interface NotebookDetail {
-  sources: Source[]
-}
-import Navbar from '../components/Navbar'
-import ToolTimeline from '../components/ToolTimeline'
-import SseDebugPanel, { type SseLogEntry } from '../components/SseDebugPanel'
-import { useDevMode } from '../dev/useDevMode'
-import Modal from '../components/Modal'
+import { useActiveAuth } from '../auth/useActiveAuth'
+import { ApiError, apiFetch, apiUpload, friendlyError, handleUnauthorized } from '../api/client'
+import { isPreparing, type CitedSource, type Conversation, type ConversationMessage, type Source, type ToolCall } from '../api/types'
+import AddSourceModal from '../components/AddSourceModal'
+import AppShell from '../components/AppShell'
+import CreateNotebookModal from '../components/CreateNotebookModal'
+import LoadError from '../components/LoadError'
 import MessageSources from '../components/MessageSources'
+import Modal from '../components/Modal'
 import QuizPanel from '../components/QuizPanel'
+import SourcesPanel from '../components/SourcesPanel'
+import SseDebugPanel, { type SseLogEntry } from '../components/SseDebugPanel'
+import StudioPanel from '../components/StudioPanel'
+import ToolTimeline from '../components/ToolTimeline'
+import type { Upload } from '../components/UploadProgress'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
-import Card from '../components/ui/Card'
-import { ApiError } from '../api/client'
+import { IconPlus, IconSend } from '../components/icons'
 import { config } from '../config'
-import { IconArrowLeft, IconFile, IconPlus, IconSend, IconSpinner, IconTrash, IconUpload } from '../components/icons'
+import { useDevMode } from '../dev/useDevMode'
 
-const PENDING_STATUSES = new Set(['PENDING', 'PROCESSING'])
+interface NotebookDetail {
+  name: string
+  sources: Source[]
+}
 
 interface ChatMessage extends ConversationMessage {
   streaming?: boolean
-  failed?: boolean
+  error?: string
   toolCalls?: ToolCall[]
+}
+
+type LoadState = 'loading' | 'ready' | 'failed'
+
+const PREVIEW_MAX_LENGTH = 50 // mesmo limite de ConversationMessage.preview() no backend
+
+function previewOf(content: string): string {
+  return content.length <= PREVIEW_MAX_LENGTH ? content : `${content.slice(0, PREVIEW_MAX_LENGTH)}...`
 }
 
 // start insere (ordem de chegada); end/error mesclam no mesmo id mantendo posição, offset, label e input do start
@@ -41,68 +52,130 @@ function upsertToolCall(toolCalls: ToolCall[] = [], toolCall: ToolCall, at: numb
 
 const API_BASE_URL = config.apiBaseUrl
 
+// key: ir de um notebook a outro (ex.: "Criar notebook" no topo) recomeça a tela do zero
 export default function WorkspacePage() {
   const { notebookId } = useParams<{ notebookId: string }>()
-  const { token } = useActiveAuth()
-  const navigate = useNavigate()
+  return <Workspace key={notebookId} notebookId={notebookId!} />
+}
 
+function Workspace({ notebookId }: { notebookId: string }) {
+  const { token } = useActiveAuth()
+
+  const [notebookName, setNotebookName] = useState('')
+  const [notFound, setNotFound] = useState(false)
   const [sources, setSources] = useState<Source[]>([])
-  const [loadingSources, setLoadingSources] = useState(true)
-  const [loadingMessages, setLoadingMessages] = useState(true)
+  const [sourcesState, setSourcesState] = useState<LoadState>('loading')
+  const [sourcesAttempt, setSourcesAttempt] = useState(0)
   const [sourceError, setSourceError] = useState<string | null>(null)
-  const [uploading, setUploading] = useState(false)
-  const [quizStep, setQuizStep] = useState<'closed' | 'confirm' | 'open'>('closed')
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
-  const actionsRef = useRef<HTMLDetailsElement>(null)
-  const chatRef = useRef<HTMLDivElement>(null)
-  const [devMode, toggleDevMode] = useDevMode()
-  const [sseLog, setSseLog] = useState<SseLogEntry[]>([])
+  const [upload, setUpload] = useState<Upload | null>(null)
+  const [addingUrl, setAddingUrl] = useState(false)
+  const [addSourceOpen, setAddSourceOpen] = useState(false)
+
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [conversationsFailed, setConversationsFailed] = useState(false)
+  const [conversationsAttempt, setConversationsAttempt] = useState(0)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [messagesState, setMessagesState] = useState<LoadState>('loading')
+  const [chatError, setChatError] = useState<string | null>(null)
   const [input, setInput] = useState('')
+
+  const [createOpen, setCreateOpen] = useState(false)
+  const [quizStep, setQuizStep] = useState<'closed' | 'confirm' | 'open'>('closed')
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [devMode, toggleDevMode] = useDevMode()
+  const [sseLog, setSseLog] = useState<SseLogEntry[]>([])
+
+  const chatRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const followRef = useRef(true)
   const abortRef = useRef<AbortController | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const activeIdRef = useRef<string | null>(null)
+
+  const readyCount = sources.filter((source) => source.status === 'READY').length
+  const streaming = messages.some((message) => message.streaming)
 
   useEffect(() => {
-    if (!notebookId || !token) return
-    apiFetch<NotebookDetail>(`/api/v1/notebooks/${notebookId}`, token).then((detail) => setSources(detail.sources)).finally(() => setLoadingSources(false))
-  }, [notebookId, token])
+    if (!token) return
+    let cancelled = false
+    setSourcesState('loading')
+    apiFetch<NotebookDetail>(`/api/v1/notebooks/${notebookId}`, token)
+      .then((detail) => {
+        if (cancelled) return
+        setNotebookName(detail.name)
+        setSources(detail.sources)
+        setSourcesState('ready')
+      })
+      .catch((err) => {
+        if (cancelled) return
+        if (err instanceof ApiError && err.status === 404) setNotFound(true)
+        else setSourcesState('failed')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [notebookId, token, sourcesAttempt])
 
   useEffect(() => {
-    if (!notebookId || !token) return
-    if (!sources.some((source) => PENDING_STATUSES.has(source.status))) return
+    if (!token || !sources.some(isPreparing)) return
 
+    let cancelled = false
     const interval = setInterval(() => {
-      apiFetch<Source[]>(`/api/v1/notebooks/${notebookId}/sources`, token).then(setSources)
+      apiFetch<Source[]>(`/api/v1/notebooks/${notebookId}/sources`, token)
+        .then((list) => {
+          // resposta atrasada não desfaz inclusão ou remoção feita depois da consulta
+          if (!cancelled) setSources(list)
+        })
+        .catch(() => {}) // mantém a lista; o próximo ciclo tenta de novo
     }, 3000)
-    return () => clearInterval(interval)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
   }, [notebookId, token, sources])
 
-  async function handleFileSelected(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file || !notebookId) return
-
+  function openAddSource() {
     setSourceError(null)
-    setUploading(true)
+    setAddSourceOpen(true)
+  }
+
+  async function addSource(request: Promise<Source>) {
+    setSourceError(null)
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-      const created = await apiFetch<Source>(`/api/v1/notebooks/${notebookId}/sources`, token, {
-        method: 'POST',
-        body: formData,
-      })
+      const created = await request
       setSources((current) => [created, ...current])
+      setAddSourceOpen(false)
     } catch (err) {
-      setSourceError(err instanceof ApiError ? err.message : 'Falha ao enviar arquivo')
-    } finally {
-      setUploading(false)
+      setSourceError(friendlyError(err, 'Não foi possível adicionar a fonte. Tente de novo.'))
     }
   }
 
+  async function handleAddFile(file: File) {
+    const formData = new FormData()
+    formData.append('file', file)
+    setUpload({ name: file.name, percent: 0 })
+    await addSource(
+      apiUpload<Source>(`/api/v1/notebooks/${notebookId}/sources`, token, formData, (percent) =>
+        setUpload({ name: file.name, percent }),
+      ),
+    )
+    setUpload(null)
+  }
+
+  async function handleAddUrl(url: string) {
+    setAddingUrl(true)
+    await addSource(
+      apiFetch<Source>(`/api/v1/notebooks/${notebookId}/sources`, token, {
+        method: 'POST',
+        body: JSON.stringify({ type: 'URL', url }),
+      }),
+    )
+    setAddingUrl(false)
+  }
+
   async function handleDeleteSource(sourceId: string) {
-    if (!notebookId) return
     const index = sources.findIndex((source) => source.id === sourceId)
     if (index === -1) return
     const removed = sources[index]
@@ -113,72 +186,112 @@ export default function WorkspacePage() {
       await apiFetch<void>(`/api/v1/notebooks/${notebookId}/sources/${sourceId}`, token, { method: 'DELETE' })
     } catch (err) {
       setSources((current) => [...current.slice(0, index), removed, ...current.slice(index)])
-      setSourceError(err instanceof ApiError ? err.message : 'Falha ao deletar source')
+      setSourceError(friendlyError(err, 'Não foi possível remover a fonte. Tente de novo.'))
+    }
+  }
+
+  function createConversation() {
+    return apiFetch<Conversation>(`/api/v1/notebooks/${notebookId}/conversations`, token, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  }
+
+  function activate(target: Conversation, state: LoadState) {
+    abortRef.current?.abort()
+    activeIdRef.current = target.id
+    followRef.current = true
+    setChatError(null)
+    setConversation(target)
+    setMessages([])
+    setMessagesState(state)
+  }
+
+  async function openConversation(target: Conversation) {
+    activate(target, 'loading')
+    try {
+      const history = await apiFetch<ConversationMessage[]>(`/api/v1/conversations/${target.id}/messages`, token)
+      if (activeIdRef.current !== target.id) return
+      setMessages(history)
+      setMessagesState('ready')
+    } catch {
+      if (activeIdRef.current === target.id) setMessagesState('failed')
     }
   }
 
   useEffect(() => {
-    if (!notebookId || !token) return
+    if (!token) return
+    let cancelled = false
+    setConversationsFailed(false)
     ;(async () => {
-      const list = await apiFetch<Conversation[]>(`/api/v1/notebooks/${notebookId}/conversations`, token)
-      const active = list[0] ?? (await apiFetch<Conversation>(`/api/v1/notebooks/${notebookId}/conversations`, token, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      }))
-      setConversations(list[0] ? list : [active])
-      setConversation(active)
-      const history = await apiFetch<ConversationMessage[]>(`/api/v1/conversations/${active.id}/messages`, token)
-      setMessages(history)
-    })().finally(() => setLoadingMessages(false))
-  }, [notebookId, token])
+      try {
+        const list = await apiFetch<Conversation[]>(`/api/v1/notebooks/${notebookId}/conversations`, token)
+        // antes do POST: o efeito duplo do StrictMode criaria duas conversas
+        if (cancelled) return
+        const all = list.length > 0 ? list : [await createConversation()]
+        if (cancelled) return
+        setConversations(all)
+        await openConversation(all[0])
+      } catch {
+        if (!cancelled) setConversationsFailed(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notebookId, token, conversationsAttempt])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
   // acompanha o stream só se o usuário já está perto do fim (não briga com scroll manual)
   useEffect(() => {
     const el = chatRef.current
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) el.scrollTop = el.scrollHeight
+    if (el && followRef.current) el.scrollTop = el.scrollHeight
   }, [messages])
 
-  async function handleSwitchConversation(target: Conversation) {
-    if (!token || target.id === conversation?.id) return
-    abortRef.current?.abort()
-    setConversation(target)
-    const history = await apiFetch<ConversationMessage[]>(`/api/v1/conversations/${target.id}/messages`, token)
-    setMessages(history)
-  }
-
-  async function handleNewChat() {
-    if (!notebookId || !token) return
-    abortRef.current?.abort()
-    const created = await apiFetch<Conversation>(`/api/v1/notebooks/${notebookId}/conversations`, token, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    })
-    setConversations((current) => [created, ...current])
-    setConversation(created)
-    setMessages([])
+  async function handleNewConversation() {
+    try {
+      const created = await createConversation()
+      setConversations((current) => [created, ...current])
+      activate(created, 'ready')
+      inputRef.current?.focus()
+    } catch (err) {
+      setChatError(friendlyError(err, 'Não foi possível começar uma nova conversa. Tente de novo.'))
+    }
   }
 
   async function handleDeleteConversation() {
-    if (!conversation || !token || !notebookId) return
+    if (!conversation) return
     const deletedId = conversation.id
-    abortRef.current?.abort()
-    setDeleteConfirmOpen(false)
-    await apiFetch<void>(`/api/v1/notebooks/${notebookId}/conversations/${deletedId}`, token, { method: 'DELETE' })
-    const remaining = conversations.filter((item) => item.id !== deletedId)
-    if (remaining.length === 0) {
-      await handleNewChat()
-      setConversations((current) => current.filter((item) => item.id !== deletedId))
-    } else {
-      setConversations(remaining)
-      await handleSwitchConversation(remaining[0])
+    setDeleteError(null)
+    setDeleting(true)
+    try {
+      await apiFetch<void>(`/api/v1/notebooks/${notebookId}/conversations/${deletedId}`, token, { method: 'DELETE' })
+    } catch (err) {
+      setDeleteError(friendlyError(err, 'Não foi possível excluir a conversa. Tente de novo.'))
+      return
+    } finally {
+      setDeleting(false)
     }
+    setDeleteConfirmOpen(false)
+    const remaining = conversations.filter((item) => item.id !== deletedId)
+    setConversations(remaining)
+    if (remaining.length > 0) {
+      await openConversation(remaining[0])
+      return
+    }
+    abortRef.current?.abort()
+    setConversation(null)
+    setMessages([])
+    setMessagesState('loading')
+    // a lista vazia no servidor faz a recarga criar a conversa, já com erro e nova tentativa tratados
+    setConversationsAttempt((attempt) => attempt + 1)
   }
 
   async function handleSend(event: React.FormEvent) {
     event.preventDefault()
-    if (!conversation || !input.trim()) return
+    if (!conversation || streaming || messagesState !== 'ready' || !input.trim()) return
 
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
@@ -193,11 +306,37 @@ export default function WorkspacePage() {
       createdAt: new Date().toISOString(),
       streaming: true,
     }
+    followRef.current = true
+    setChatError(null)
     setMessages((current) => [...current, userMessage, assistantMessage])
     setInput('')
+    setConversations((current) =>
+      current.map((item) =>
+        item.id === conversation.id && !item.preview ? { ...item, preview: previewOf(userMessage.content) } : item,
+      ),
+    )
 
     const controller = new AbortController()
     abortRef.current = controller
+
+    const updateAssistant = (update: (message: ChatMessage) => ChatMessage) =>
+      setMessages((current) => current.map((message) => (message.id === assistantMessage.id ? update(message) : message)))
+
+    let settled = false
+    function fail() {
+      if (settled || controller.signal.aborted) return
+      settled = true
+      // sem reenvio automático: a pergunta pode já ter sido gravada no servidor
+      const restore = !inputRef.current?.value.trim()
+      if (restore) setInput(userMessage.content)
+      updateAssistant((message) => ({
+        ...message,
+        streaming: false,
+        error: restore
+          ? 'Não foi possível responder. Sua pergunta voltou para o campo abaixo.'
+          : 'Não foi possível responder. Tente de novo.',
+      }))
+    }
 
     const streamStart = performance.now()
     const elapsed = () => performance.now() - streamStart
@@ -205,161 +344,169 @@ export default function WorkspacePage() {
       setSseLog((current) => [...current, { at: elapsed(), kind, raw }].slice(-300))
     setSseLog([])
 
-    await fetchEventSource(`${API_BASE_URL}/api/v1/conversations/${conversation.id}/messages`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ content: userMessage.content }),
-      signal: controller.signal,
-      openWhenHidden: true,
-      async onopen(response) {
-        log('open', `HTTP ${response.status} ${response.headers.get('content-type') ?? ''}`)
-        if (response.status === 401) {
-          handleUnauthorized()
-        }
-        if (!response.ok) {
-          throw new Error(`stream failed: ${response.status}`)
-        }
-      },
-      onmessage(event) {
-        log('event', event.data)
-        const data = JSON.parse(event.data) as { token?: string; done?: boolean; messageId?: string; sources?: CitedSource[]; error?: string; toolCall?: ToolCall }
-        setMessages((current) =>
-          current.map((message) => {
-            if (message.id !== assistantMessage.id) return message
-            if (data.error) return { ...message, streaming: false, failed: true }
-            if (data.toolCall) return { ...message, toolCalls: upsertToolCall(message.toolCalls, data.toolCall, elapsed()) }
-            if (data.token) return { ...message, content: message.content + data.token }
-            if (data.done) return { ...message, id: data.messageId ?? message.id, sources: data.sources ?? [], streaming: false }
-            return message
-          }),
-        )
-      },
-      onclose() {
-        log('close', '')
-      },
-      onerror(err) {
-        log('error', String(err))
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === assistantMessage.id ? { ...message, streaming: false, failed: true } : message,
-          ),
-        )
-        throw err
-      },
-    })
+    try {
+      await fetchEventSource(`${API_BASE_URL}/api/v1/conversations/${conversation.id}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content: userMessage.content }),
+        signal: controller.signal,
+        openWhenHidden: true,
+        async onopen(response) {
+          log('open', `HTTP ${response.status} ${response.headers.get('content-type') ?? ''}`)
+          if (response.status === 401) {
+            handleUnauthorized()
+          }
+          if (!response.ok) {
+            throw new Error(`stream failed: ${response.status}`)
+          }
+        },
+        onmessage(event) {
+          log('event', event.data)
+          const data = JSON.parse(event.data) as { token?: string; done?: boolean; messageId?: string; sources?: CitedSource[]; error?: string; toolCall?: ToolCall }
+          const at = elapsed()
+          if (data.error) {
+            fail()
+          } else if (data.toolCall) {
+            const toolCall = data.toolCall
+            updateAssistant((message) => ({ ...message, toolCalls: upsertToolCall(message.toolCalls, toolCall, at) }))
+          } else if (data.token) {
+            updateAssistant((message) => ({ ...message, content: message.content + data.token }))
+          } else if (data.done) {
+            settled = true
+            updateAssistant((message) => ({ ...message, id: data.messageId ?? message.id, sources: data.sources ?? [], streaming: false }))
+          }
+        },
+        onclose() {
+          log('close', '')
+        },
+        onerror(err) {
+          log('error', String(err))
+          throw err // sem isto a lib tenta reconectar e reenvia a pergunta
+        },
+      })
+    } catch {
+      // tratado abaixo, junto com o stream que fecha sem `done`
+    }
+    fail()
+  }
+
+  if (notFound) {
+    return (
+      <AppShell>
+        <div className="empty-state">
+          <strong>Não encontramos este notebook.</strong>
+          <Link to="/notebooks">Ver seus notebooks</Link>
+        </div>
+      </AppShell>
+    )
   }
 
   return (
-    <div className="page">
-      <Navbar title="NotebookLM">
-        <button className="icon-button" title="Voltar" onClick={() => navigate('/notebooks')}>
-          <IconArrowLeft size={16} />
-        </button>
-        <button
-          className={`icon-button icon-button--text${devMode ? ' icon-button--active' : ''}`}
-          title="Dev mode: inspecionar eventos SSE"
-          aria-pressed={devMode}
-          onClick={toggleDevMode}
-        >
-          DEV
-        </button>
-      </Navbar>
-
-      <div className="page-body workspace-grid">
-        <Card className="section sources-panel">
-          <div className="section-header">
-            <h2 className="section-title">Sources</h2>
-            <button className="icon-button" title="Adicionar arquivo" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              {uploading ? <IconSpinner size={16} /> : <IconUpload size={16} />}
-            </button>
-            <input ref={fileInputRef} type="file" hidden onChange={handleFileSelected} />
-          </div>
-          {sourceError && <p role="alert">{sourceError}</p>}
-          {loadingSources ? (
+    <AppShell
+      notebookName={notebookName}
+      actions={
+        <Button variant="secondary" className="create-notebook" aria-label="Criar notebook" onClick={() => setCreateOpen(true)}>
+          <IconPlus size={16} />
+          <span>Criar notebook</span>
+        </Button>
+      }
+      settings={
+        import.meta.env.DEV && (
+          <button type="button" className="menu-item" aria-pressed={devMode} onClick={toggleDevMode}>
+            Modo DEV: {devMode ? 'ligado' : 'desligado'}
+          </button>
+        )
+      }
+      left={{
+        label: 'Fontes',
+        title: readyCount > 0 ? `Fontes · ${readyCount}` : 'Fontes',
+        render: () => (
+          <SourcesPanel
+            sources={sources}
+            loading={sourcesState === 'loading'}
+            failed={sourcesState === 'failed'}
+            error={addSourceOpen ? null : sourceError}
+            upload={addSourceOpen ? null : upload}
+            onAdd={openAddSource}
+            onDelete={handleDeleteSource}
+            onRetry={() => setSourcesAttempt(sourcesAttempt + 1)}
+          />
+        ),
+      }}
+      right={{
+        label: 'Estúdio',
+        render: (closeDrawer) => (
+          <StudioPanel
+            conversations={conversations}
+            activeId={conversation?.id}
+            failed={conversationsFailed}
+            onQuiz={() => setQuizStep('confirm')}
+            onNew={() => {
+              closeDrawer()
+              handleNewConversation()
+            }}
+            onSelect={(target) => {
+              closeDrawer()
+              if (target.id !== conversation?.id) openConversation(target)
+            }}
+            onDelete={() => {
+              setDeleteError(null)
+              setDeleteConfirmOpen(true)
+            }}
+            onRetry={() => setConversationsAttempt(conversationsAttempt + 1)}
+          />
+        ),
+      }}
+    >
+      <div
+        className="chat-scroll"
+        ref={chatRef}
+        onScroll={(event) => {
+          const el = event.currentTarget
+          followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+        }}
+      >
+        <div className="chat-column">
+          {conversationsFailed || messagesState === 'failed' ? (
+            <LoadError
+              message="Não foi possível carregar a conversa."
+              onRetry={() =>
+                conversationsFailed || !conversation ? setConversationsAttempt(conversationsAttempt + 1) : openConversation(conversation)
+              }
+            />
+          ) : messagesState === 'loading' ? (
             <div className="stack" aria-busy="true">
-              {[0, 1, 2].map((i) => (
-                <span key={i} className="skeleton" />
-              ))}
+              <span className="skeleton skeleton--card" />
+              <span className="skeleton skeleton--card" />
             </div>
-          ) : sources.length === 0 ? (
-            <p className="empty-state">Nenhuma fonte ainda.</p>
+          ) : messages.length === 0 ? (
+            <div className="welcome">
+              <span className="welcome-wave" aria-hidden="true">
+                👋
+              </span>
+              {readyCount > 0 ? (
+                <>
+                  <h1>O que você quer saber?</h1>
+                  <p>Faça uma pergunta e a resposta virá com base nas suas fontes.</p>
+                </>
+              ) : (
+                <>
+                  <h1>Vamos começar seu notebook</h1>
+                  <p>Adicione documentos ou links e faça perguntas sobre eles.</p>
+                  <Button onClick={openAddSource}>
+                    <IconPlus size={16} />
+                    Adicionar fontes
+                  </Button>
+                </>
+              )}
+            </div>
           ) : (
-            sources.map((source) => (
-              <div className="source-item" key={source.id}>
-                {PENDING_STATUSES.has(source.status) ? <IconSpinner size={16} /> : <IconFile size={16} />}
-                <span className="source-name">{source.name}</span>
-                <span className={`status-badge${source.status === 'FAILED' ? ' status-badge--failed' : ''}`}>
-                  {source.status}
-                </span>
-                <div className="source-actions">
-                  <button className="icon-button" title="Remover source" onClick={() => handleDeleteSource(source.id)}>
-                    <IconTrash size={16} />
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </Card>
-
-        <Card className="chat-panel">
-          <div className="section-header">
-            <h2 className="section-title">Chat</h2>
-            <div className="toolbar">
-              <select
-                className="conversation-select"
-                value={conversation?.id ?? ''}
-                onChange={(event) => {
-                  const target = conversations.find((item) => item.id === event.target.value)
-                  if (target) handleSwitchConversation(target)
-                }}
-              >
-                {conversations.map((item, index) => (
-                  <option key={item.id} value={item.id}>
-                    {item.preview || `Conversa ${conversations.length - index}`}
-                  </option>
-                ))}
-              </select>
-              <details className="actions-menu" ref={actionsRef}>
-                <summary className="ui-button ui-button--secondary">Ações ▾</summary>
-                <div className="actions-menu-list">
-                  <button
-                    disabled={!conversation}
-                    onClick={() => {
-                      actionsRef.current?.removeAttribute('open')
-                      setQuizStep('confirm')
-                    }}
-                  >
-                    Quiz
-                  </button>
-                  <button
-                    disabled={!conversation}
-                    onClick={() => {
-                      actionsRef.current?.removeAttribute('open')
-                      setDeleteConfirmOpen(true)
-                    }}
-                  >
-                    Excluir conversa
-                  </button>
-                </div>
-              </details>
-              <button className="icon-button" title="Novo chat" onClick={handleNewChat}>
-                <IconPlus size={16} />
-              </button>
-            </div>
-          </div>
-          <div className="chat-messages" ref={chatRef}>
-            {loadingMessages && (
-              <div className="stack" aria-busy="true">
-                <span className="skeleton skeleton--block" />
-                <span className="skeleton skeleton--block" />
-              </div>
-            )}
-            {messages.map((message) => (
-              <div key={message.id} className={`message-bubble message-bubble--${message.role}`}>
-                <span className="message-role">{message.role === 'user' ? 'Você' : 'Assistente'}</span>
+            messages.map((message) => (
+              <div key={message.id} className={`message message--${message.role}`}>
+                <span className="sr-only">{message.role === 'user' ? 'Você' : 'Assistente'}</span>
                 {message.toolCalls && message.toolCalls.length > 0 && (
                   <ToolTimeline toolCalls={message.toolCalls} streaming={message.streaming} dev={devMode} />
                 )}
@@ -370,24 +517,35 @@ export default function WorkspacePage() {
                 ) : (
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
                 )}
-                {message.failed ? ' (falha no envio, tente novamente)' : ''}
+                {message.error && <p role="alert" className="error-text">{message.error}</p>}
                 {message.sources && message.sources.length > 0 && <MessageSources sources={message.sources} />}
               </div>
-            ))}
-          </div>
-          <form onSubmit={handleSend} className="toolbar">
-            <Input
-              className="flex-1"
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder="Ola chat, etc"
-            />
-            <Button type="submit">
-              <IconSend size={16} />
-            </Button>
-          </form>
-        </Card>
+            ))
+          )}
+        </div>
+      </div>
 
+      <div className="composer">
+        {chatError && <p role="alert" className="error-text">{chatError}</p>}
+        <form onSubmit={handleSend} className="composer-form">
+          <Input
+            ref={inputRef}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            aria-label="Sua pergunta"
+            placeholder="Pergunte sobre suas fontes"
+          />
+          <button
+            type="submit"
+            className="send-button"
+            title="Enviar"
+            aria-label="Enviar"
+            disabled={streaming || messagesState !== 'ready' || !input.trim()}
+          >
+            <IconSend size={18} />
+          </button>
+        </form>
+        <small className="text-muted">A IA pode errar. Confira as respostas.</small>
       </div>
 
       {devMode && (
@@ -396,25 +554,44 @@ export default function WorkspacePage() {
         </aside>
       )}
 
-      <Modal open={quizStep === 'confirm'} onClose={() => setQuizStep('closed')} title="Gerar quiz">
-        <p>Gerar um quiz com base nesta conversa?</p>
-        <div className="toolbar">
-          <Button onClick={() => setQuizStep('closed')}>Cancelar</Button>
-          <Button onClick={() => setQuizStep('open')}>Gerar</Button>
+      <AddSourceModal
+        open={addSourceOpen}
+        onClose={() => setAddSourceOpen(false)}
+        onAddFile={handleAddFile}
+        onAddUrl={handleAddUrl}
+        upload={upload}
+        addingUrl={addingUrl}
+        error={sourceError}
+      />
+
+      <CreateNotebookModal open={createOpen} onClose={() => setCreateOpen(false)} token={token} />
+
+      <Modal open={quizStep === 'confirm'} onClose={() => setQuizStep('closed')} title="Criar quiz">
+        <p>Vamos criar perguntas com base nas fontes desta conversa. Ao fechar a janela, o quiz é descartado.</p>
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setQuizStep('closed')}>
+            Cancelar
+          </Button>
+          <Button onClick={() => setQuizStep('open')}>Criar quiz</Button>
         </div>
       </Modal>
 
       <Modal open={quizStep === 'open'} onClose={() => setQuizStep('closed')} title="Quiz">
-        {conversation && token && <QuizPanel conversationId={conversation.id} token={token} />}
+        {conversation && <QuizPanel conversationId={conversation.id} token={token} />}
       </Modal>
 
       <Modal open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)} title="Excluir conversa">
         <p>Excluir esta conversa e todas as mensagens? Não dá para desfazer.</p>
-        <div className="toolbar">
-          <Button onClick={() => setDeleteConfirmOpen(false)}>Cancelar</Button>
-          <Button onClick={handleDeleteConversation}>Excluir</Button>
+        {deleteError && <p role="alert" className="error-text">{deleteError}</p>}
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setDeleteConfirmOpen(false)}>
+            Cancelar
+          </Button>
+          <Button variant="danger" disabled={deleting} onClick={handleDeleteConversation}>
+            Excluir
+          </Button>
         </div>
       </Modal>
-    </div>
+    </AppShell>
   )
 }

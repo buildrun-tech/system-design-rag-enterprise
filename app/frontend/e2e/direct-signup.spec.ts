@@ -14,9 +14,9 @@ test('cadastro direto não sofre CORS contra floci', async ({ page }) => {
   await page.waitForSelector('h1')
 
   const email = `e2e-${Date.now()}@example.com`
-  await page.getByPlaceholder('email').fill(email)
-  await page.getByPlaceholder('senha').fill('Teste@1234')
-  await page.getByRole('button', { name: 'Cadastrar' }).click()
+  await page.getByLabel('E-mail').fill(email)
+  await page.getByLabel('Senha').fill('Teste@1234')
+  await page.getByRole('button', { name: 'Criar conta' }).click()
 
   await page.waitForTimeout(2000)
 

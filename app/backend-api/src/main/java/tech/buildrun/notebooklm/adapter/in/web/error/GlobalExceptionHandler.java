@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import tech.buildrun.notebooklm.core.domain.exception.ConversationNotFoundException;
 import tech.buildrun.notebooklm.core.domain.exception.InvalidSourceIdsException;
+import tech.buildrun.notebooklm.core.domain.exception.InvalidSourceUrlException;
 import tech.buildrun.notebooklm.core.domain.exception.InvalidStateTransitionException;
 import tech.buildrun.notebooklm.core.domain.exception.NotebookNotFoundException;
 import tech.buildrun.notebooklm.core.domain.exception.QuizNotFoundException;
@@ -54,6 +55,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(UnsupportedFileTypeException.class)
     public ResponseEntity<ErrorResponse> handleUnsupportedFileType(UnsupportedFileTypeException e) {
         return respond(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_FILE_TYPE", e.getMessage());
+    }
+
+    @ExceptionHandler(InvalidSourceUrlException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidSourceUrl(InvalidSourceUrlException e) {
+        return respond(HttpStatus.BAD_REQUEST, "INVALID_URL", e.getMessage());
     }
 
     @ExceptionHandler(InvalidStateTransitionException.class)

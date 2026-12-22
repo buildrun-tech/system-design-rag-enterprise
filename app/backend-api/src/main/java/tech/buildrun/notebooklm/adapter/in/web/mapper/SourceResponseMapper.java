@@ -16,7 +16,7 @@ public final class SourceResponseMapper {
 
     public static SourceResponse toResponse(Source source) {
         return new SourceResponse(source.id(), source.name(), source.type(), source.status(),
-                source.errorMessage(), source.createdAt());
+                source.errorCode(), source.errorMessage(), source.createdAt());
     }
 
     public static UploadSourceCommand toCommand(UUID notebookId, UUID ownerId, MultipartFile file) {

@@ -4,6 +4,8 @@ const KEY = 'devMode'
 
 // localStorage pode lançar (modo privado, site data bloqueado): cai para false
 function read(): boolean {
+  // fora do ambiente local não há botão para desligar: a preferência salva é ignorada
+  if (!import.meta.env.DEV) return false
   try {
     return localStorage.getItem(KEY) === '1'
   } catch {

@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -36,6 +37,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -177,5 +179,35 @@ class SourceApiIntegrationTest extends AbstractIntegrationTest {
         assertThat(sourceRepository.findById(source.id())).isEmpty();
         verify(s3Template).deleteObject(any(), org.mockito.ArgumentMatchers.eq("some/key"));
         verify(vectorStore).delete("source_id == '" + source.id() + "'");
+    }
+
+    @Test
+    void addUrlPersistsPendingSourceAndOutboxEvent() throws Exception {
+        String sub = "owner-" + UUID.randomUUID();
+        User owner = userRepository.save(User.create(sub, sub + "@test.com", "Owner"));
+        Notebook notebook = notebookRepository.save(Notebook.create(owner.id(), "Notebook", null));
+
+        mockMvc.perform(post("/api/v1/notebooks/" + notebook.id() + "/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"URL\",\"url\":\"https://example.com/docs\"}")
+                        .header("Authorization", "Bearer " + sub))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.type").value("URL"))
+                .andExpect(jsonPath("$.name").value("example.com/docs"))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void addNonHttpsUrlReturns400() throws Exception {
+        String sub = "owner-" + UUID.randomUUID();
+        User owner = userRepository.save(User.create(sub, sub + "@test.com", "Owner"));
+        Notebook notebook = notebookRepository.save(Notebook.create(owner.id(), "Notebook", null));
+
+        mockMvc.perform(post("/api/v1/notebooks/" + notebook.id() + "/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"URL\",\"url\":\"http://example.com\"}")
+                        .header("Authorization", "Bearer " + sub))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_URL"));
     }
 }

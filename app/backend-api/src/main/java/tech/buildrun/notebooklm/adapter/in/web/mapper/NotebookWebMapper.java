@@ -33,6 +33,6 @@ public final class NotebookWebMapper {
 
     private static NotebookDetailResponse.SourceItem toSourceItem(Source source) {
         return new NotebookDetailResponse.SourceItem(source.id(), source.name(), source.type(), source.status(),
-                source.errorMessage(), source.createdAt());
+                source.errorCode(), source.errorMessage(), source.createdAt());
     }
 }

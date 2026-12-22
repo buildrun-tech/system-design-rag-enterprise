@@ -41,7 +41,7 @@ class CascadeDeleteTest extends AbstractIntegrationTest {
         entityManager.persist(notebook);
 
         var source = new SourceJpaEntity(null, notebook.getId(), "doc.pdf", SourceType.FILE, "some/key", null,
-                SourceStatus.PENDING, null, null);
+                SourceStatus.PENDING, null, null, null);
         entityManager.persist(source);
 
         var conversation = new ConversationJpaEntity(null, notebook.getId(), Set.of(), null);

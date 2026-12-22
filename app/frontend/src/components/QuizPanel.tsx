@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, apiFetch } from '../api/client'
+import { apiFetch, friendlyError } from '../api/client'
 import type { Quiz, QuizCreated, QuizQuestion } from '../api/types'
 import Button from './ui/Button'
 import { IconSpinner } from './icons'
 
 const POLL_INTERVAL_MS = 2000
+// errorMessage do quiz não tem catálogo e pode trazer texto de exceção: nunca vai para a tela
+const QUIZ_FAILED = 'Não foi possível criar o quiz.'
 
 type Phase = 'generating' | 'ready' | 'failed'
 
@@ -32,11 +34,11 @@ export default function QuizPanel({ conversationId, token }: QuizPanelProps) {
           setQuestions(quiz.questions)
           setPhase('ready')
         } else if (quiz.status === 'FAILED') {
-          setError(quiz.errorMessage ?? 'Falha ao gerar o quiz')
+          setError(QUIZ_FAILED)
           setPhase('failed')
         }
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : 'Falha ao consultar o quiz')
+        setError(friendlyError(err, QUIZ_FAILED))
         setPhase('failed')
       }
     }, POLL_INTERVAL_MS)
@@ -64,7 +66,7 @@ export default function QuizPanel({ conversationId, token }: QuizPanelProps) {
       })
       setQuizId(created.quizId)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Falha ao gerar o quiz')
+      setError(friendlyError(err, QUIZ_FAILED))
       setPhase('failed')
     }
   }
@@ -76,7 +78,7 @@ export default function QuizPanel({ conversationId, token }: QuizPanelProps) {
     <div className="quiz-panel">
       {phase === 'generating' && (
         <p className="empty-state">
-          <IconSpinner size={16} /> Gerando quiz com as fontes ativas...
+          <IconSpinner size={16} /> Criando seu quiz…
         </p>
       )}
       {phase === 'failed' && (
@@ -96,6 +98,7 @@ export default function QuizPanel({ conversationId, token }: QuizPanelProps) {
           <>
             <div
               className="quiz-progress"
+              aria-label="Progresso do quiz"
               role="progressbar"
               aria-valuemin={0}
               aria-valuemax={total}
